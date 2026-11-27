@@ -2,22 +2,22 @@ import csv
 import json
 import subprocess
 import sys
-from datetime import datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def write_csv(path: Path, headers: list[str], rows: list[dict]) -> None:
+def write_csv(path, headers, rows):
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=headers, lineterminator="\n")
+        writer = csv.DictWriter(handle, fieldnames=headers)
         writer.writeheader()
         writer.writerows(rows)
 
 
-def run_audit(project: Path) -> tuple[subprocess.CompletedProcess, dict]:
+def run_audit(project):
     completed = subprocess.run(
         [
             sys.executable,
@@ -29,199 +29,195 @@ def run_audit(project: Path) -> tuple[subprocess.CompletedProcess, dict]:
         capture_output=True,
         check=False,
     )
-    payload = json.loads(completed.stdout) if completed.stdout.strip() else {}
-    return completed, payload
+    return completed, json.loads(completed.stdout)
 
 
-def test_audit_flags_price_mapping_time_and_export_patterns(tmp_path):
+def suspicious_fixture(project):
+    input_dir = project / "input"
     write_csv(
-        tmp_path / "input" / "products.csv",
+        input_dir / "products.csv",
         ["sku_id", "list_price", "price_floor"],
-        [{"sku_id": "P1", "list_price": "100", "price_floor": "80"}],
+        [
+            {"sku_id": "S1", "list_price": "100.00", "price_floor": "85.00"},
+            {"sku_id": "S2", "list_price": "80.00", "price_floor": "68.00"},
+        ],
     )
-    mapping = []
-    for index in range(20):
-        ratio = 0.94 + index * 0.007
-        mapping.append(
-            {
-                "offer_id": f"O{index}",
-                "channel": "C1",
-                "sku_id": "P1",
-                "selling_price": f"{100 * ratio:.2f}",
-            }
-        )
     write_csv(
-        tmp_path / "input" / "mapping.csv",
-        list(mapping[0]),
-        mapping,
+        input_dir / "mapping.csv",
+        ["channel", "sku_id", "selling_price"],
+        [
+            {
+                "channel": "DTC",
+                "sku_id": "S1",
+                "selling_price": f"{94 + index * 0.7:.2f}",
+            }
+            for index in range(24)
+        ],
     )
-
+    start = date(2026, 9, 1)
     orders = []
-    start = datetime.fromisoformat("2026-10-01T08:00:00+08:00")
-    for index in range(600):
-        paid = (
-            start.replace(hour=23, minute=index % 60)
-            if index < 60
-            else start + timedelta(hours=index % 15, minutes=index % 60)
+    for index in range(520):
+        paid = datetime.combine(
+            start + timedelta(days=index % 20),
+            time(23, index % 60),
         )
-        delay = 300 if index < 30 else 901 + index
-        exported = paid + timedelta(seconds=delay)
-        base_amount = "90.00" if index < 570 else "91.33"
+        exported = paid + timedelta(seconds=300 if index < 30 else 7200)
+        batch_date = exported.date() + timedelta(days=3)
         orders.append(
             {
-                "order_line_id": f"L{index:04d}",
-                "order_id": f"ORD-{index:04d}",
-                "exported_at": exported.isoformat(),
-                "export_batch": (
-                    f"EXP-{exported:%Y%m%d}-01"
-                    if index >= 30
-                    else "EXP-20260930-01"
-                ),
-                "channel": "C1",
-                "sku_id": "P1",
+                "order_line_id": f"L{index:03d}",
+                "order_id": f"O{index:03d}",
                 "paid_at": paid.isoformat(),
+                "exported_at": exported.isoformat(),
+                "export_batch": f"EXP-{batch_date:%Y%m%d}-01",
+                "sku_id": "S1",
                 "quantity": "1",
-                "paid_amount": base_amount,
-                "order_status": "已完成",
+                "paid_amount": "85.00",
+                "order_status": "配送中",
             }
         )
+    for index in range(40):
+        original = dict(orders[index])
+        duplicate = dict(original)
+        duplicate["exported_at"] = (
+            datetime.fromisoformat(original["exported_at"]) + timedelta(days=2)
+        ).isoformat()
+        duplicate["order_status"] = "已完成"
+        orders.append(duplicate)
+    write_csv(input_dir / "orders.csv", list(orders[0]), orders)
+
     write_csv(
-        tmp_path / "input" / "orders.csv",
-        list(orders[0]),
-        orders,
+        input_dir / "subscriptions.csv",
+        ["cohort_id", "first_orders"],
+        [
+            {"cohort_id": f"C{index}", "first_orders": 12 if index < 20 else index + 13}
+            for index in range(40)
+        ],
     )
+    write_csv(
+        input_dir / "inventory.csv",
+        ["batch_id", "sku_id", "production_date", "expiry_date"],
+        [
+            {
+                "batch_id": f"B{index}",
+                "sku_id": f"S{index % 2 + 1}",
+                "production_date": "2026-01-01",
+                "expiry_date": (
+                    "2027-01-01" if index % 2 == 0 else "2027-06-25"
+                ),
+            }
+            for index in range(20)
+        ],
+    )
+    write_csv(
+        input_dir / "refunds.csv",
+        ["refund_id", "order_line_id", "completed_at"],
+        [
+            {
+                "refund_id": f"R{index}",
+                "order_line_id": f"L{index:03d}",
+                "completed_at": (
+                    datetime.fromisoformat(orders[index]["paid_at"])
+                    + timedelta(days=index % 19)
+                ).isoformat(),
+            }
+            for index in range(60)
+        ],
+    )
+
+
+def test_audit_detects_mechanical_price_time_and_export_patterns(tmp_path):
+    suspicious_fixture(tmp_path)
 
     completed, payload = run_audit(tmp_path)
 
     assert completed.returncode == 1
+    signals = {finding["id"] for finding in payload["findings"]}
     assert {
         "FORGE-PRICE-BAND",
         "FORGE-MAPPING-CONTINUUM",
         "FORGE-OVERNIGHT-GAP",
         "FORGE-EXPORT-DELAY",
         "FORGE-BATCH-DATE",
-    } <= {finding["id"] for finding in payload["findings"]}
+        "FORGE-STATUS-PATTERN",
+        "FORGE-REFUND-WINDOW",
+        "FORGE-COHORT-SPIKE",
+        "FORGE-SHELF-CARDINALITY",
+    } <= signals
 
 
-def test_audit_flags_status_cohort_refund_and_inventory_patterns(tmp_path):
-    orders = []
-    paid = datetime.fromisoformat("2026-10-01T10:00:00+08:00")
-    for index in range(50):
-        first_export = paid + timedelta(hours=index)
-        second_export = first_export + timedelta(days=2)
-        orders.extend(
-            [
-                {
-                    "order_line_id": f"L{index}",
-                    "order_id": f"ORD-{index}",
-                    "exported_at": first_export.isoformat(),
-                    "export_batch": f"EXP-{first_export:%Y%m%d}-01",
-                    "channel": "C1",
-                    "sku_id": "P1",
-                    "paid_at": paid.isoformat(),
-                    "quantity": "1",
-                    "paid_amount": "90.00",
-                    "order_status": "配送中",
-                },
-                {
-                    "order_line_id": f"L{index}",
-                    "order_id": f"ORD-{index}",
-                    "exported_at": second_export.isoformat(),
-                    "export_batch": f"EXP-{second_export:%Y%m%d}-01",
-                    "channel": "C1",
-                    "sku_id": "P1",
-                    "paid_at": paid.isoformat(),
-                    "quantity": "1",
-                    "paid_amount": "90.00",
-                    "order_status": "已完成",
-                },
-            ]
-        )
+def test_audit_accepts_varied_business_patterns(tmp_path):
+    input_dir = tmp_path / "input"
     write_csv(
-        tmp_path / "input" / "orders.csv",
-        list(orders[0]),
-        orders,
+        input_dir / "products.csv",
+        ["sku_id", "list_price", "price_floor"],
+        [{"sku_id": "S1", "list_price": "100.00", "price_floor": "85.00"}],
     )
-
-    refunds = []
-    for index in range(50):
-        completed_at = paid + timedelta(days=index % 19)
-        refunds.append(
+    write_csv(
+        input_dir / "mapping.csv",
+        ["channel", "sku_id", "selling_price"],
+        [
+            {"channel": "DTC", "sku_id": "S1", "selling_price": price}
+            for price in ["92.00", "92.00", "96.00", "96.00", "99.00", "99.00"]
+        ],
+    )
+    start = date(2026, 9, 1)
+    orders = []
+    for index in range(60):
+        paid = datetime.combine(
+            start + timedelta(days=index % 20),
+            time(index % 24, index % 60),
+        )
+        lag = [1, 2, 5, 9, 14, 25, 300][index % 7]
+        exported = paid + timedelta(minutes=lag)
+        orders.append(
+            {
+                "order_line_id": f"L{index:03d}",
+                "order_id": f"O{index:03d}",
+                "paid_at": paid.isoformat(),
+                "exported_at": exported.isoformat(),
+                "export_batch": f"EXP-{exported:%Y%m%d}-{index % 7 + 1:02d}",
+                "sku_id": "S1",
+                "quantity": "1",
+                "paid_amount": ["92.00", "96.00", "100.00", "85.00"][index % 4],
+                "order_status": "已完成",
+            }
+        )
+    write_csv(input_dir / "orders.csv", list(orders[0]), orders)
+    write_csv(
+        input_dir / "subscriptions.csv",
+        ["cohort_id", "first_orders"],
+        [
+            {"cohort_id": f"C{index}", "first_orders": 7 + index}
+            for index in range(20)
+        ],
+    )
+    write_csv(
+        input_dir / "inventory.csv",
+        ["batch_id", "sku_id", "production_date", "expiry_date"],
+        [
+            {
+                "batch_id": f"B{index}",
+                "sku_id": f"S{index % 3 + 1}",
+                "production_date": "2026-01-01",
+                "expiry_date": f"{2026 + index % 2}-{index % 12 + 1:02d}-15",
+            }
+            for index in range(20)
+        ],
+    )
+    write_csv(
+        input_dir / "refunds.csv",
+        ["refund_id", "order_line_id", "completed_at"],
+        [
             {
                 "refund_id": f"R{index}",
                 "order_line_id": f"L{index}",
-                "completed_at": completed_at.isoformat(),
-                "refund_units": "1",
-                "refund_amount": "90.00",
-                "reason": "包装破损",
-            }
-        )
-    write_csv(
-        tmp_path / "input" / "refunds.csv",
-        list(refunds[0]),
-        refunds,
-    )
-
-    subscriptions = []
-    for index in range(30):
-        subscriptions.append(
-            {
-                "cohort_id": f"S{index}",
-                "first_order_date": paid.isoformat(),
-                "channel": "C1",
-                "sku_id": "P1",
-                "first_orders": "12" if index < 10 else str(3 + index),
-                "observed_days": "90",
-                "record_status": "final",
-            }
-        )
-    write_csv(
-        tmp_path / "input" / "subscriptions.csv",
-        list(subscriptions[0]),
-        subscriptions,
-    )
-
-    inventory = []
-    for index in range(20):
-        production = datetime.fromisoformat("2026-01-01").date()
-        shelf_life = 365 if index % 2 else 540
-        inventory.append(
-            {
-                "batch_id": f"B{index}",
-                "sku_id": f"P{index}",
-                "production_date": production.isoformat(),
-                "expiry_date": (
-                    production + timedelta(days=shelf_life)
+                "completed_at": (
+                    datetime.fromisoformat(orders[index]["paid_at"])
+                    + timedelta(days=3 + index * 2)
                 ).isoformat(),
             }
-        )
-    write_csv(
-        tmp_path / "input" / "inventory.csv",
-        list(inventory[0]),
-        inventory,
-    )
-
-    completed, payload = run_audit(tmp_path)
-
-    assert completed.returncode == 1
-    assert {
-        "FORGE-STATUS-PATTERN",
-        "FORGE-COHORT-SPIKE",
-        "FORGE-REFUND-WINDOW",
-        "FORGE-SHELF-CARDINALITY",
-    } <= {finding["id"] for finding in payload["findings"]}
-
-
-def test_audit_accepts_small_plain_dataset(tmp_path):
-    write_csv(
-        tmp_path / "input" / "orders.csv",
-        ["order_line_id", "paid_at", "order_status"],
-        [
-            {
-                "order_line_id": "L1",
-                "paid_at": "2026-10-01T10:00:00+08:00",
-                "order_status": "已完成",
-            }
+            for index in range(10)
         ],
     )
 
