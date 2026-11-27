@@ -55,3 +55,7 @@ def test_reviewers_and_author_own_data_forgery_checks():
         assert "audit_data_realism.py" in prompt
         assert "audit_data_forgery_signals.py" in prompt
         assert "validate_data_realism.py" in prompt
+        assert "同一订单" in prompt
+        assert "整除" in prompt
+        assert "小时曲线" in prompt
+        assert "退款规则" in prompt

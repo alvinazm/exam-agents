@@ -1,4 +1,5 @@
 import csv
+import math
 import re
 import statistics
 from collections import Counter, defaultdict
@@ -160,6 +161,8 @@ def audit_data_forgery_signals(project_root: Path) -> dict:
         for row in mapping:
             if row["sku_id"] not in list_prices:
                 continue
+            if row["selling_price"].strip().upper() == "NA":
+                continue
             ratio = (
                 float(row["selling_price"])
                 / list_prices[row["sku_id"]]
@@ -193,11 +196,148 @@ def audit_data_forgery_signals(project_root: Path) -> dict:
                     )
                 )
 
+    if mapping:
+        unavailable_status_tokens = ("待", "限制", "未收录", "下架", "封存")
+        restricted_prices = []
+        for row in mapping:
+            status = row.get("channel_status", "")
+            price = row.get("selling_price", "").strip()
+            if (
+                status
+                and any(token in status for token in unavailable_status_tokens)
+                and price
+                and price.upper() != "NA"
+            ):
+                restricted_prices.append(
+                    f"{row.get('channel', '')}/{row.get('sku_id', '')}={price}"
+                )
+        if restricted_prices:
+            findings.append(
+                _finding(
+                    "FORGE-RESTRICTED-PRICE",
+                    "medium",
+                    mapping_path,
+                    "channel_status/selling_price",
+                    (
+                        f"{len(restricted_prices)} 个不可售组合仍带 numeric 报价，"
+                        f"示例: {', '.join(restricted_prices[:3])}"
+                    ),
+                    "不可售、待审批、合同限制和未收录组合的 selling_price 应填 NA，并保留价格底线作准入判断。",
+                )
+            )
+
     if orders:
+        paid_at_by_order = defaultdict(set)
+        amount_precision_errors = []
+        quantity_values = Counter()
+        for row in orders:
+            paid_at = row.get("paid_at", "")
+            order_id = row.get("order_id", "")
+            if paid_at and order_id:
+                paid_at_by_order[order_id].add(paid_at)
+            try:
+                quantity = int(row["quantity"])
+                amount_cents = round(float(row["paid_amount"]) * 100)
+            except (KeyError, ValueError):
+                continue
+            quantity_values[quantity] += 1
+            if quantity > 0 and amount_cents % quantity:
+                amount_precision_errors.append(row["order_line_id"])
+
+        conflicting_orders = [
+            order_id
+            for order_id, values in paid_at_by_order.items()
+            if len(values) > 1
+        ]
+        if conflicting_orders:
+            findings.append(
+                _finding(
+                    "FORGE-ORDER-PAYMENT-TIME",
+                    "high",
+                    order_path,
+                    "order_id/paid_at",
+                    (
+                        f"{len(conflicting_orders)} 个订单的多个明细行支付时间不一致，"
+                        f"示例: {', '.join(conflicting_orders[:3])}"
+                    ),
+                    "支付时间属于订单级事实；同一订单的所有明细行必须共享 paid_at。",
+                )
+            )
+        if amount_precision_errors:
+            findings.append(
+                _finding(
+                    "FORGE-AMOUNT-PRECISION",
+                    "high",
+                    order_path,
+                    "paid_amount/quantity",
+                    (
+                        f"{len(amount_precision_errors)} 行金额无法按整数分和购买件数整除，"
+                        f"示例: {', '.join(amount_precision_errors[:3])}"
+                    ),
+                    "先形成整数分单价，再乘购买件数生成金额，避免金额倒推出无限小数单价。",
+                )
+            )
+
+        if len(quantity_values) >= 5:
+            max_common_quantity = min(12, max(quantity_values))
+            missing_quantities = [
+                quantity
+                for quantity in range(1, max_common_quantity + 1)
+                if quantity not in quantity_values
+            ]
+            metrics["quantity_values"] = sorted(quantity_values)
+            if missing_quantities:
+                findings.append(
+                    _finding(
+                        "FORGE-QUANTITY-GAPS",
+                        "low",
+                        order_path,
+                        "quantity",
+                        (
+                            f"购买件数覆盖 {len(quantity_values)} 个档位，"
+                            f"1 至 {max_common_quantity} 件中缺少 "
+                            f"{', '.join(map(str, missing_quantities))}"
+                        ),
+                        "核对是否因生成档位表漏掉常见购买件数；真实订单可以有自然空档，因此该项只作人工复核。",
+                    )
+                )
+
+        grouped_versions = defaultdict(list)
+        for row in orders:
+            grouped_versions[row["order_line_id"]].append(row)
+        duplicate_group_sizes = Counter(
+            len(versions)
+            for versions in grouped_versions.values()
+            if len(versions) > 1
+        )
+        metrics["duplicate_group_sizes"] = dict(duplicate_group_sizes)
+        if (
+            sum(duplicate_group_sizes.values()) >= 100
+            and len(duplicate_group_sizes) < 3
+        ):
+            findings.append(
+                _finding(
+                    "FORGE-DUPLICATE-CARDINALITY",
+                    "medium",
+                    order_path,
+                    "order_line_id",
+                    (
+                        f"{sum(duplicate_group_sizes.values())} 个重复导出组只使用 "
+                        f"{len(duplicate_group_sizes)} 种版本数: "
+                        f"{', '.join(map(str, sorted(duplicate_group_sizes)))}"
+                    ),
+                    "重复导出版本数应随实际导出批次变化，至少覆盖三种组大小并避免机械封顶。",
+                )
+            )
+
         paid_times = []
+        paid_hour_by_channel = defaultdict(Counter)
         for row in orders:
             try:
-                paid_times.append(datetime.fromisoformat(row["paid_at"]))
+                paid_time = datetime.fromisoformat(row["paid_at"])
+                paid_times.append(paid_time)
+                if row.get("channel"):
+                    paid_hour_by_channel[row["channel"]][paid_time.hour] += 1
             except (KeyError, ValueError):
                 pass
         if len(paid_times) >= 500:
@@ -220,6 +360,61 @@ def audit_data_forgery_signals(project_root: Path) -> dict:
                         "覆盖完整的 24 小时成交分布，保留凌晨低量而非直接归零，并检查各渠道营业时段是否被人为截断。",
                     )
                 )
+
+        channel_profiles = {}
+        for channel, counts in paid_hour_by_channel.items():
+            total = sum(counts.values())
+            if total >= 50:
+                channel_profiles[channel] = [
+                    counts[hour] / total
+                    for hour in range(24)
+                ]
+        if len(channel_profiles) >= 4:
+            correlations = []
+            channels = list(channel_profiles)
+            for left_index, left_channel in enumerate(channels):
+                for right_channel in channels[left_index + 1:]:
+                    left = channel_profiles[left_channel]
+                    right = channel_profiles[right_channel]
+                    left_mean = sum(left) / len(left)
+                    right_mean = sum(right) / len(right)
+                    covariance = sum(
+                        (a - left_mean) * (b - right_mean)
+                        for a, b in zip(left, right)
+                    )
+                    left_variance = sum(
+                        (value - left_mean) ** 2
+                        for value in left
+                    )
+                    right_variance = sum(
+                        (value - right_mean) ** 2
+                        for value in right
+                    )
+                    if left_variance and right_variance:
+                        correlations.append(
+                            covariance
+                            / math.sqrt(left_variance * right_variance)
+                        )
+            if correlations:
+                max_correlation = max(correlations)
+                metrics["channel_hour_correlation"] = round(
+                    max_correlation,
+                    4,
+                )
+                if max_correlation >= 0.88:
+                    findings.append(
+                        _finding(
+                            "FORGE-HOUR-PROFILE",
+                            "medium",
+                            order_path,
+                            "channel/paid_at",
+                            (
+                                f"四个及以上渠道的 24 小时成交曲线最大相关系数为 "
+                                f"{max_correlation:.3f}"
+                            ),
+                            "按渠道用户习惯分别设置成交时段和营销节奏，避免所有渠道共用一条小时曲线。",
+                        )
+                    )
 
         delays = []
         for row in orders:
@@ -425,6 +620,39 @@ def audit_data_forgery_signals(project_root: Path) -> dict:
                 )
             )
 
+    if products and inventory and all(
+        "quality_status" in row
+        for row in inventory
+    ):
+        pending_skus = {
+            row["sku_id"]
+            for row in products
+            if row.get("lifecycle_stage") == "待上市"
+            and row.get("regulatory_status") == "待批准"
+        }
+        sellable_pending = [
+            row
+            for row in inventory
+            if row["sku_id"] in pending_skus
+            and int(row.get("quantity", "0") or 0) > 0
+            and row["quality_status"] != "封存"
+        ]
+        if sellable_pending:
+            findings.append(
+                _finding(
+                    "FORGE-PRELAUNCH-INVENTORY",
+                    "high",
+                    inventory_path,
+                    "quality_status",
+                    (
+                        f"{len(sellable_pending)} 个待批准商品库存批次未封存，"
+                        f"涉及 SKU: "
+                        f"{', '.join(sorted({row['sku_id'] for row in sellable_pending}))}"
+                    ),
+                    "待上市且监管待批准商品的预生产或样品库存应标记为封存，不得计入可售库存。",
+                )
+            )
+
     blocking = any(
         finding["severity"] in {"high", "medium"}
         for finding in findings
@@ -440,5 +668,7 @@ def audit_data_forgery_signals(project_root: Path) -> dict:
             "快照与订单明细差异是否承担可复核的跨系统线索",
             "订单排序和订单号包含日期是否属于平台既有编码规则",
             "observed_days 与截止日的日期差是否为快照计算字段",
+            "退款金额是否逐条符合项目明确的售后公式",
+            "订阅 cohort 是否来自独立系统并已说明观察期口径",
         ],
     }
