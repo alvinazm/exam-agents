@@ -4,7 +4,7 @@
 
 出题主笔、材料审查和考试质量审查 Agent 现在共享同一组强制监测要求。主笔在提交阶段产物前自检，两个审查 Agent 在只读快照上独立复核，控制层再执行确定性审计。
 
-考试质量审查必须记录 ai_style_markdown、ai_style_project 和 ai_style_structured 三个检查。材料审查必须记录 data_realism_design、data_realism_scan 和 project_data_realism 三个检查。
+考试质量审查必须记录 ai_style_markdown、ai_style_project 和 ai_style_structured 三个检查。材料审查必须记录 data_realism_design、data_realism_scan、data_forgery_signals 和 project_data_realism 四个检查。
 
 ## 审计覆盖
 
@@ -20,9 +20,9 @@ Markdown 检查覆盖平台题目说明、Query、input 和 output Markdown，�
 
 ## 验证
 
-- 离线测试：56 passed。
+- 离线测试：59 passed。
 - 在 rubrics-test3 的 AI 清理分支运行控制层质量审查审计：0 findings。
-- 在同一题目包运行控制层材料审查审计：0 findings。
+- 在同一题目包运行通用材料审查审计：0 findings；新增的 `audit_data_forgery_signals.py` 发现 7 项高或中危信号和 2 项低危信号。
 - 项目 Markdown 扫描覆盖 16 个文件，全部风险分为 0。
 - 结构化扫描覆盖 10 个 CSV 和 1 个 Rubrics JSON，未发现模板套话或装饰格式。
 

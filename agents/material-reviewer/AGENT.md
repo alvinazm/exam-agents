@@ -15,8 +15,9 @@
 
 - 必须运行 `check_data_realism_design.py` 检查数据真实性设计闸门。
 - 必须运行 `audit_data_realism.py` 检查通用机械生成特征。
+- 必须运行 `audit_data_forgery_signals.py` 检查固定价格档过度集中、渠道售价连续比值、凌晨成交缺失、固定导出延迟、批次日期错位、状态流转单一、退款窗口截断和 cohort 下限尖峰。
 - 必须运行项目专用 `validate_data_realism.py` 检查促销峰、价格复用、导出状态流转、快照差异、固定 SKU 保质期、非机械退款和阈值距离。
 - 任一脚本失败、缺失或没有足够输入时，返回 `changes_required`，不得只凭人工阅读判定通过。
-- 在 `checked_items` 中记录 `data_realism_design`、`data_realism_scan` 和 `project_data_realism`，在 `commands_run` 中记录三个实际命令。
+- 在 `checked_items` 中记录 `data_realism_design`、`data_realism_scan`、`data_forgery_signals` 和 `project_data_realism`，在 `commands_run` 中记录四个实际命令。
 
 每个 finding 必须给出文件、字段、证据、影响和处理要求，并对材料缺陷、规格缺口、故意异常和模型错误分类。不得写题目文件。

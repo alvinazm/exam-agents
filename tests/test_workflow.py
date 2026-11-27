@@ -63,11 +63,13 @@ REVIEW_AUDIT_EVIDENCE = {
             "checked",
             "data_realism_design",
             "data_realism_scan",
+            "data_forgery_signals",
             "project_data_realism",
         ],
         "commands_run": [
             "python3 check_data_realism_design.py",
             "python3 audit_data_realism.py",
+            "python3 audit_data_forgery_signals.py",
             "python3 validate_data_realism.py",
         ],
     },
@@ -298,6 +300,7 @@ def test_reviewer_tasks_list_required_style_and_realism_audits(tmp_path):
     assert {
         "data_realism_design",
         "data_realism_scan",
+        "data_forgery_signals",
         "project_data_realism",
     } <= set(material_task["instructions"].split())
     assert {
@@ -307,6 +310,7 @@ def test_reviewer_tasks_list_required_style_and_realism_audits(tmp_path):
     } <= set(quality_task["instructions"].split())
     assert "check_data_realism_design.py" in material_task["instructions"]
     assert "audit_data_realism.py" in material_task["instructions"]
+    assert "audit_data_forgery_signals.py" in material_task["instructions"]
     assert "validate_data_realism.py" in material_task["instructions"]
     assert "audit_package_style.py" in quality_task["instructions"]
     assert "audit_project_style.py" in quality_task["instructions"]

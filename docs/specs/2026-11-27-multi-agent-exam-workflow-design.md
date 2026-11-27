@@ -195,7 +195,7 @@ INIT
 
 主笔只能修改 `worktrees/author/`。不得执行最终 merge、tag 或 push。
 
-主笔生成 input 和 output 后都要先完成三项文风检查：`audit_package_style.py`、`audit_project_style.py` 和 `audit_structured_style.py`。生成 input 后还要运行 `check_data_realism_design.py`、`audit_data_realism.py` 和项目专用 `validate_data_realism.py`。这些问题不能留给审查 Agent 首次发现。
+主笔生成 input 和 output 后都要先完成三项文风检查：`audit_package_style.py`、`audit_project_style.py` 和 `audit_structured_style.py`。生成 input 后还要运行 `check_data_realism_design.py`、`audit_data_realism.py`、`audit_data_forgery_signals.py` 和项目专用 `validate_data_realism.py`。这些问题不能留给审查 Agent 首次发现。
 
 ## 9. 材料审查
 
@@ -208,9 +208,10 @@ INIT
 - 设计内预留坑是否仍存在且可唯一处理。
 - `answer4.csv` 的每个材料问题是否真实、准确、无遗漏，且没有把普通建议当成材料问题。
 - 材料问题与故意难度是否被正确区分。
-- 必须运行 `check_data_realism_design.py`、`audit_data_realism.py` 和项目专用 `validate_data_realism.py`。
+- 必须运行 `check_data_realism_design.py`、`audit_data_realism.py`、`audit_data_forgery_signals.py` 和项目专用 `validate_data_realism.py`。
 - 检查固定比例批量生成、连续或语义 ID、异常集中、午夜时间戳、无促销峰谷、整齐价格、机械退款、保质期漂移、跨系统快照和阈值精准卡位。
-- 三个数据真实性命令的 `check_id` 和实际命令都必须写入 result；缺少任一证据时审查结果不得为 `passed`。
+- 检查成交价过度集中到少数固定档、渠道报价连续唯一比值、凌晨支付整段缺失、固定秒数导出延迟、批次日期错位、重复导出状态路径单一、退款窗口统一截断和 cohort 首单下限尖峰。
+- 四个数据真实性命令的 `check_id` 和实际命令都必须写入 result；缺少任一证据时审查结果不得为 `passed`。
 
 ## 10. 考试质量审查
 
@@ -282,6 +283,7 @@ INIT
 - 难度设计未通过时阻止生成 input。
 - 数据真实性设计未通过时阻止生成 input。
 - 材料审查发现问题后退回主笔。
+- 固定价格档过度集中、支付时段缺失、固定导出延迟等项目被发现后退回主笔。
 - 修复后生成新 draft 并使旧审查失效。
 - 两个审查 Agent 并行执行且结果可稳定汇总。
 - 非法 Agent JSON 被拒绝。

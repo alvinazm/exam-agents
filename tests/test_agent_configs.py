@@ -53,4 +53,5 @@ def test_reviewers_and_author_own_data_forgery_checks():
         ).read_text(encoding="utf-8")
         assert "check_data_realism_design.py" in prompt
         assert "audit_data_realism.py" in prompt
+        assert "audit_data_forgery_signals.py" in prompt
         assert "validate_data_realism.py" in prompt

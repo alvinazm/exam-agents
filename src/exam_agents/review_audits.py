@@ -5,6 +5,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from .data_forgery_signals import audit_data_forgery_signals
 from .structured_style import audit_structured_prose
 
 
@@ -59,6 +60,14 @@ REQUIRED_AUDITS = {
                 'audit_data_realism.py" --project-root .'
             ),
             executable="audit_data_realism.py",
+        ),
+        RequiredAudit(
+            check_id="data_forgery_signals",
+            command=(
+                'python3 "$EXAM_AGENTS_HOME/scripts/'
+                'audit_data_forgery_signals.py" --project-root .'
+            ),
+            executable="audit_data_forgery_signals.py",
         ),
         RequiredAudit(
             check_id="project_data_realism",
@@ -198,7 +207,10 @@ def run_controller_audits(agent: str, workspace: Path) -> list[dict]:
     findings: list[dict] = []
 
     for audit in audits:
-        if audit.executable == "audit_structured_style.py":
+        if audit.executable in {
+            "audit_structured_style.py",
+            "audit_data_forgery_signals.py",
+        }:
             continue
         if audit.executable == "validate_data_realism.py":
             path = workspace / "scripts" / audit.executable
@@ -246,4 +258,7 @@ def run_controller_audits(agent: str, workspace: Path) -> list[dict]:
                     "required_action": "改写结构化材料中的机器腔调或格式痕迹。",
                 }
             )
+    if agent == "material-reviewer":
+        payload = audit_data_forgery_signals(workspace)
+        findings.extend(payload["findings"])
     return findings

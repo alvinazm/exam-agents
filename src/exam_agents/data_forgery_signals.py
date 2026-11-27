@@ -1,0 +1,444 @@
+import csv
+import re
+import statistics
+from collections import Counter, defaultdict
+from datetime import datetime
+from pathlib import Path
+
+
+def _read_csv(path: Path) -> tuple[list[str], list[dict[str, str]]]:
+    with path.open(encoding="utf-8-sig", newline="") as handle:
+        reader = csv.DictReader(handle)
+        return list(reader.fieldnames or []), list(reader)
+
+
+def _inventory(project: Path):
+    for path in sorted((project / "input").rglob("*.csv")):
+        headers, rows = _read_csv(path)
+        yield path, set(headers), rows
+
+
+def _find_table(tables, required: set[str]):
+    for path, headers, rows in tables:
+        if required <= headers:
+            return path, rows
+    return None, []
+
+
+def _finding(
+    signal_id: str,
+    severity: str,
+    path: Path,
+    field: str,
+    evidence: str,
+    action: str,
+) -> dict:
+    return {
+        "id": signal_id,
+        "severity": severity,
+        "classification": "material_defect",
+        "file": str(path),
+        "field": field,
+        "evidence": evidence,
+        "required_action": action,
+    }
+
+
+def audit_data_forgery_signals(project_root: Path) -> dict:
+    project = project_root.resolve()
+    tables = list(_inventory(project))
+    findings: list[dict] = []
+    metrics: dict[str, object] = {}
+
+    product_path, products = _find_table(
+        tables,
+        {"sku_id", "list_price", "price_floor"},
+    )
+    order_path, orders = _find_table(
+        tables,
+        {
+            "order_line_id",
+            "order_id",
+            "paid_at",
+            "exported_at",
+            "export_batch",
+            "sku_id",
+            "quantity",
+            "paid_amount",
+            "order_status",
+        },
+    )
+    mapping_path, mapping = _find_table(
+        tables,
+        {"sku_id", "selling_price"},
+    )
+    refund_path, refunds = _find_table(
+        tables,
+        {"order_line_id", "completed_at"},
+    )
+    subscription_path, subscriptions = _find_table(
+        tables,
+        {"first_orders"},
+    )
+    inventory_path, inventory = _find_table(
+        tables,
+        {"sku_id", "production_date", "expiry_date"},
+    )
+
+    if products and orders:
+        list_prices = {
+            row["sku_id"]: float(row["list_price"])
+            for row in products
+        }
+        floor_prices = {
+            row["sku_id"]: float(row["price_floor"])
+            for row in products
+        }
+        band_counts = Counter()
+        comparable = 0
+        for row in orders:
+            sku_id = row["sku_id"]
+            if sku_id not in list_prices:
+                continue
+            quantity = int(row["quantity"])
+            if quantity <= 0:
+                continue
+            unit_price = float(row["paid_amount"]) / quantity
+            list_price = list_prices[sku_id]
+            floor_price = floor_prices[sku_id]
+            references = (
+                1.00,
+                0.98,
+                0.95,
+                0.90,
+                0.88,
+            )
+            candidates = [
+                list_price * ratio
+                for ratio in references
+            ] + [max(list_price * 0.85, floor_price)]
+            nearest = min(
+                range(len(candidates)),
+                key=lambda index: abs(unit_price - candidates[index]),
+            )
+            comparable += 1
+            if abs(unit_price - candidates[nearest]) <= 0.15:
+                band_counts[nearest] += 1
+        if comparable >= 200:
+            banded = sum(band_counts.values())
+            banded_ratio = banded / comparable
+            dominant_ratio = (
+                band_counts.most_common(1)[0][1] / comparable
+                if band_counts
+                else 0
+            )
+            metrics["price_banded_ratio"] = round(banded_ratio, 4)
+            metrics["price_dominant_band_ratio"] = round(dominant_ratio, 4)
+            if banded_ratio >= 0.95 and dominant_ratio >= 0.25:
+                findings.append(
+                    _finding(
+                        "FORGE-PRICE-BAND",
+                        "high",
+                        order_path,
+                        "paid_amount/quantity",
+                        (
+                            f"{banded}/{comparable} 行成交单价落在六个固定参考档"
+                            f" ±0.15 元内，占比 {banded_ratio:.1%}；"
+                            f"最大单档占 {dominant_ratio:.1%}"
+                        ),
+                        "增加真实券、会员、满减、组合价和偶发人工改价形成的价格层级，避免成交价几乎全部由固定档位生成。",
+                    )
+                )
+
+    if products and mapping:
+        list_prices = {
+            row["sku_id"]: float(row["list_price"])
+            for row in products
+        }
+        ratios = []
+        above_list = 0
+        for row in mapping:
+            if row["sku_id"] not in list_prices:
+                continue
+            ratio = (
+                float(row["selling_price"])
+                / list_prices[row["sku_id"]]
+            )
+            ratios.append(round(ratio, 6))
+            above_list += ratio > 1
+        if len(ratios) >= 20:
+            unique_ratio = len(set(ratios)) / len(ratios)
+            above_ratio = above_list / len(ratios)
+            metrics["mapping_unique_ratio"] = round(unique_ratio, 4)
+            metrics["mapping_above_list_ratio"] = round(above_ratio, 4)
+            if (
+                unique_ratio >= 0.90
+                and min(ratios) < 0.96
+                and max(ratios) > 1.0
+                and above_ratio >= 0.20
+            ):
+                findings.append(
+                    _finding(
+                        "FORGE-MAPPING-CONTINUUM",
+                        "medium",
+                        mapping_path,
+                        "selling_price/list_price",
+                        (
+                            f"{len(ratios)} 个商品渠道报价形成 "
+                            f"{len(set(ratios))} 个不同比值，范围 "
+                            f"{min(ratios):.4f}–{max(ratios):.4f}，"
+                            f"其中 {above_list} 个高于标价"
+                        ),
+                        "按渠道合同价、会员价、活动价和包装规格形成少量可解释报价层级，并核实高于标价的业务依据。",
+                    )
+                )
+
+    if orders:
+        paid_times = []
+        for row in orders:
+            try:
+                paid_times.append(datetime.fromisoformat(row["paid_at"]))
+            except (KeyError, ValueError):
+                pass
+        if len(paid_times) >= 500:
+            hour_counts = Counter(item.hour for item in paid_times)
+            overnight = sum(hour_counts[hour] for hour in range(8))
+            peak_hour, peak_count = hour_counts.most_common(1)[0]
+            metrics["overnight_order_count"] = overnight
+            metrics["payment_peak_hour"] = peak_hour
+            if overnight == 0 and peak_hour == 23 and peak_count >= len(paid_times) * 0.05:
+                findings.append(
+                    _finding(
+                        "FORGE-OVERNIGHT-GAP",
+                        "high",
+                        order_path,
+                        "paid_at",
+                        (
+                            f"{len(paid_times)} 行支付时间在 00:00–07:59 为 0 单，"
+                            f"23 点 {peak_count} 单并成为全天峰值"
+                        ),
+                        "覆盖完整的 24 小时成交分布，保留凌晨低量而非直接归零，并检查各渠道营业时段是否被人为截断。",
+                    )
+                )
+
+        delays = []
+        for row in orders:
+            try:
+                delays.append(
+                    int(
+                        (
+                            datetime.fromisoformat(row["exported_at"])
+                            - datetime.fromisoformat(row["paid_at"])
+                        ).total_seconds()
+                    )
+                )
+            except (KeyError, ValueError):
+                pass
+        if len(delays) >= 200:
+            delay_counts = Counter(delays)
+            dominant_delay, delay_count = delay_counts.most_common(1)[0]
+            metrics["dominant_export_delay_seconds"] = dominant_delay
+            metrics["dominant_export_delay_ratio"] = round(
+                delay_count / len(delays),
+                4,
+            )
+            if delay_count >= max(20, len(delays) * 0.05):
+                findings.append(
+                    _finding(
+                        "FORGE-EXPORT-DELAY",
+                        "high",
+                        order_path,
+                        "exported_at-paid_at",
+                        (
+                            f"{delay_count}/{len(delays)} 行的导出与支付时间差"
+                            f"恰好为 {dominant_delay} 秒"
+                        ),
+                        "按实际订单处理、结算和导出批次形成有波动的导出延迟，避免固定秒数兜底。",
+                    )
+                )
+
+        batch_mismatches = []
+        for row in orders:
+            match = re.search(r"(20\d{6})", row.get("export_batch", ""))
+            if not match:
+                continue
+            try:
+                batch_date = datetime.strptime(
+                    match.group(1),
+                    "%Y%m%d",
+                ).date()
+                export_date = datetime.fromisoformat(
+                    row["exported_at"]
+                ).date()
+            except (KeyError, ValueError):
+                continue
+            if batch_date != export_date:
+                batch_mismatches.append(
+                    (batch_date - export_date).days
+                )
+        if len(batch_mismatches) >= 20 and (
+            len(batch_mismatches) / len(orders) >= 0.03
+        ):
+            findings.append(
+                _finding(
+                    "FORGE-BATCH-DATE",
+                    "medium",
+                    order_path,
+                    "export_batch/exported_at",
+                    (
+                        f"{len(batch_mismatches)} 行的批次日期与导出行日期不一致，"
+                        f"差值范围 {min(batch_mismatches)}–{max(batch_mismatches)} 天"
+                    ),
+                    "统一批次编码语义：要么批次号直接使用导出日期，要么改为不携带日期的批次序号并补充独立导出日期字段。",
+                )
+            )
+
+        grouped = defaultdict(list)
+        for row in orders:
+            grouped[row["order_line_id"]].append(row)
+        transitions = Counter()
+        for versions in grouped.values():
+            if len(versions) <= 1:
+                continue
+            versions = sorted(
+                versions,
+                key=lambda row: row["exported_at"],
+            )
+            statuses = tuple(row["order_status"] for row in versions)
+            if len(set(statuses)) > 1:
+                transitions[statuses] += 1
+        changed_groups = sum(transitions.values())
+        if changed_groups >= 30:
+            dominant_pattern, pattern_count = transitions.most_common(1)[0]
+            pattern_ratio = pattern_count / changed_groups
+            metrics["status_transition_pattern_ratio"] = round(
+                pattern_ratio,
+                4,
+            )
+            if pattern_ratio >= 0.95:
+                findings.append(
+                    _finding(
+                        "FORGE-STATUS-PATTERN",
+                        "medium",
+                        order_path,
+                        "order_status",
+                        (
+                            f"{changed_groups} 个重复导出版本发生状态变化，"
+                            f"{pattern_count} 个均为 {' → '.join(dominant_pattern)}"
+                        ),
+                        "增加待履约、拆单、取消、退货中等可解释状态路径，并让不同订单按实际履约过程流转。",
+                    )
+                )
+
+    if refunds and orders:
+        latest = {}
+        for row in orders:
+            previous = latest.get(row["order_line_id"])
+            if previous is None or row["exported_at"] > previous["exported_at"]:
+                latest[row["order_line_id"]] = row
+        intervals = []
+        for row in refunds:
+            order = latest.get(row["order_line_id"])
+            if not order:
+                continue
+            try:
+                intervals.append(
+                    (
+                        datetime.fromisoformat(row["completed_at"])
+                        - datetime.fromisoformat(order["paid_at"])
+                    ).days
+                )
+            except ValueError:
+                pass
+        if len(intervals) >= 50:
+            metrics["refund_interval_max_days"] = max(intervals)
+            if min(intervals) >= 0 and max(intervals) <= 21:
+                findings.append(
+                    _finding(
+                        "FORGE-REFUND-WINDOW",
+                        "low",
+                        refund_path,
+                        "completed_at-paid_at",
+                        (
+                            f"{len(intervals)} 条退款全部落在支付后 "
+                            f"{min(intervals)}–{max(intervals)} 天"
+                        ),
+                        "核对售后政策；若无硬性上限，补充较晚退款、客服协商和物流尾案，避免统一截断。",
+                    )
+                )
+
+    if subscriptions:
+        counts = Counter(
+            int(row["first_orders"])
+            for row in subscriptions
+            if row.get("first_orders", "").isdigit()
+        )
+        if len(subscriptions) >= 30 and counts:
+            common_value, common_count = counts.most_common(1)[0]
+            common_ratio = common_count / len(subscriptions)
+            metrics["cohort_first_order_mode"] = common_value
+            metrics["cohort_first_order_mode_ratio"] = round(
+                common_ratio,
+                4,
+            )
+            if common_ratio >= 0.25 and common_count >= 8:
+                findings.append(
+                    _finding(
+                        "FORGE-COHORT-SPIKE",
+                        "medium",
+                        subscription_path,
+                        "first_orders",
+                        (
+                            f"{common_count}/{len(subscriptions)} 个 cohort 的首单数"
+                            f"恰好为 {common_value}，占比 {common_ratio:.1%}"
+                        ),
+                        "按活动曝光、历史需求和小样本波动生成 cohort 规模，避免统一下限截断形成重复尖峰。",
+                    )
+                )
+
+    if inventory:
+        shelf_lives = []
+        for row in inventory:
+            try:
+                shelf_lives.append(
+                    (
+                        datetime.fromisoformat(row["expiry_date"]).date()
+                        - datetime.fromisoformat(row["production_date"]).date()
+                    ).days
+                )
+            except ValueError:
+                pass
+        distinct_lives = set(shelf_lives)
+        if len(shelf_lives) >= 20 and len(distinct_lives) <= 2:
+            findings.append(
+                _finding(
+                    "FORGE-SHELF-CARDINALITY",
+                    "low",
+                    inventory_path,
+                    "production_date/expiry_date",
+                    (
+                        f"{len(shelf_lives)} 个库存批次只使用 "
+                        f"{len(distinct_lives)} 种保质期: "
+                        f"{', '.join(map(str, sorted(distinct_lives)))} 天"
+                    ),
+                    "同一 SKU 应固定保质期，但跨品类应核对配方、包装和供应商差异，避免全库只剩两个整齐数值。",
+                )
+            )
+
+    blocking = any(
+        finding["severity"] in {"high", "medium"}
+        for finding in findings
+    )
+    return {
+        "project_root": str(project),
+        "status": "failed" if blocking else "passed",
+        "findings": findings,
+        "metrics": metrics,
+        "manual_review_required": [
+            "预算储备正好等于管理阈值是否属于明确经营目标",
+            "独家合同和监管状态造成的零销量货盘是否应保留",
+            "快照与订单明细差异是否承担可复核的跨系统线索",
+            "订单排序和订单号包含日期是否属于平台既有编码规则",
+            "observed_days 与截止日的日期差是否为快照计算字段",
+        ],
+    }
