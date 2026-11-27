@@ -29,6 +29,8 @@
 
 新增 audit_data_forgery_signals.py，输出与 result-v1 finding 兼容的结构。材料审查 Agent、出题主笔和只读材料审查任务均必须运行该脚本，控制层会在审查结束后独立重跑。rubrics-growth-exam 的 audit_data_realism.py 同步增加订单支付时间、金额精度和渠道小时曲线检查。
 
+材料审查 Agent 还先读取通用取证 Prompt，逐份检查全部 input 文件，记录每个文件的 `material_forensic_review` 证据和十类通用语义检查。审查未通过时，控制层把完整 findings 回传主笔，在新 draft 上重新审查，通过后才允许冻结和生成 output。
+
 高、中危发现阻止推进；低危发现保留在报告中供人工复核。订单排序、订单号包含日期和 observed_days 由截止日反算属于常见系统行为，只列入人工复核，不自动阻断。
 
 ## 回归

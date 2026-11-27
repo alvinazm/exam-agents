@@ -20,7 +20,7 @@ Markdown 检查覆盖平台题目说明、Query、input 和 output Markdown，�
 
 ## 验证
 
-- 离线测试：60 passed。
+- 离线测试：66 passed。
 - 在 rubrics-test3 的 AI 清理分支运行控制层质量审查审计：0 findings。
 - 在同一题目包运行通用材料审查审计：0 findings；新增的 `audit_data_forgery_signals.py` 发现 7 项高或中危信号和 2 项低危信号。
 - 项目 Markdown 扫描覆盖 16 个文件，全部风险分为 0。

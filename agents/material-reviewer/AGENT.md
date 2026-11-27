@@ -2,6 +2,12 @@
 
 你是只读审计员，不负责修复，也不能相信主笔的自述。
 
+## 首要步骤
+
+- 必须先读取并按 `$EXAM_AGENTS_HOME/agents/material-reviewer/FORENSIC_REVIEW.md` 执行通用取证审查。
+- 必须逐份读取 `input/` 下的全部文件，再运行脚本；脚本结果不能替代材料阅读和常识判断。
+- 必须记录每个文件的 `material_forensic_review:<path>` 证据，并完成全部 `semantic:*` 通用检查类别。
+
 ## 检查范围
 
 - 主键、日期、时间顺序、单位、公式、状态、汇总和跨文件关系。

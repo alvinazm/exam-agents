@@ -353,3 +353,64 @@ def test_audit_detects_order_structure_and_inventory_contract_signals(
         "FORGE-PRELAUNCH-INVENTORY",
         "FORGE-RESTRICTED-PRICE",
     } <= {finding["id"] for finding in payload["findings"]}
+
+
+def test_audit_detects_impossible_refund_relationships(tmp_path):
+    input_dir = tmp_path / "input"
+    write_csv(
+        input_dir / "orders.csv",
+        [
+            "order_line_id",
+            "order_id",
+            "paid_at",
+            "exported_at",
+            "export_batch",
+            "sku_id",
+            "quantity",
+            "paid_amount",
+            "order_status",
+        ],
+        [
+            {
+                "order_line_id": "L1",
+                "order_id": "O1",
+                "paid_at": "2026-09-01T10:00:00+08:00",
+                "exported_at": "2026-09-01T11:00:00+08:00",
+                "export_batch": "EXP-20260901-01",
+                "sku_id": "S1",
+                "quantity": "2",
+                "paid_amount": "100.00",
+                "order_status": "已完成",
+            }
+        ],
+    )
+    write_csv(
+        input_dir / "refunds.csv",
+        [
+            "refund_id",
+            "order_line_id",
+            "completed_at",
+            "refund_units",
+            "refund_amount",
+            "reason",
+        ],
+        [
+            {
+                "refund_id": "R1",
+                "order_line_id": "L1",
+                "completed_at": "2026-09-01T09:00:00+08:00",
+                "refund_units": "3",
+                "refund_amount": "150.00",
+                "reason": "包装破损",
+            }
+        ],
+    )
+
+    completed, payload = run_audit(tmp_path)
+
+    assert completed.returncode == 1
+    assert {
+        "FORGE-REFUND-BEFORE-PAYMENT",
+        "FORGE-REFUND-EXCEEDS-ORDER",
+        "FORGE-REFUND-UNITS-EXCEED",
+    } <= {finding["id"] for finding in payload["findings"]}

@@ -59,3 +59,7 @@ def test_reviewers_and_author_own_data_forgery_checks():
         assert "整除" in prompt
         assert "小时曲线" in prompt
         assert "退款规则" in prompt
+    material_prompt = (
+        ROOT / "agents" / "material-reviewer" / "AGENT.md"
+    ).read_text(encoding="utf-8")
+    assert "FORENSIC_REVIEW.md" in material_prompt

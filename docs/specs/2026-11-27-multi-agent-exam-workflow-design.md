@@ -201,6 +201,9 @@ INIT
 
 材料审查只读。检查范围：
 
+- 必须先读取 `agents/material-reviewer/FORENSIC_REVIEW.md`，逐份读取全部 input 文件，不能只依赖脚本结果。
+- 从当前题目推导时间、数值、汇总、状态、期间、单位和来源权威等通用常识约束，不预设电商或订单业务。
+- `checked_items` 必须逐文件记录 `material_forensic_review:input/<path>`，并记录全部通用 `semantic:*` 检查或不适用理由。
 - 跨表主键、日期、公式、单位、状态和汇总。
 - 时间顺序，包括支付、导出、退款、截止日和计划期。
 - 业务常识与数据真实性。
@@ -244,6 +247,8 @@ INIT
 主笔完成一个阶段后，由控制层在题目仓库中提交 `draft-N`。审查 worktree 必须从对应 `draft-N` 创建；主笔的未提交修改不得进入审查快照。
 
 审查 Agent 返回结果后，控制层不直接采信 `passed`。控制层重新执行材料真实性、Markdown 文风和结构化材料文风审计；脚本失败、项目校验器缺失或 Agent 未记录必需命令时，控制层追加高危 finding 并把本轮改为 `CHANGES_REQUIRED`。
+
+材料审查发现高/中危问题时，控制层把完整 findings 回传主笔修复，提交新 draft 并重新创建只读审查 worktree。审查通过前不得冻结 input。最多自动修复三轮，仍不通过则进入 `BLOCKED`，等待人工介入。
 
 审查发现问题后：
 
@@ -290,6 +295,8 @@ INIT
 - 非法 Agent JSON 被拒绝。
 - 审查 Agent 写题目文件被阻止。
 - 审查 Agent 声称通过但缺少文风或数据真实性命令证据时被阻断。
+- 材料审查 Agent 未逐份读取 input、缺少文件级证据或缺少通用常识检查时被阻断。
+- 材料审查 finding 被回传主笔并在新 draft 上重审，修复通过后才进入下一步。
 - 控制层独立重跑审计失败时被阻断。
 - CSV、Rubrics JSON 中的模板套话和装饰符号能被结构化文风审计发现。
 - 项目完整 Markdown 范围被 `audit_project_style.py` 覆盖。

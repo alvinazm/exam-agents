@@ -9,6 +9,7 @@ from .freeze import freeze_inputs, verify_hashes
 from .gitops import GitRepo
 from .review_audits import (
     apply_audit_evidence_gate,
+    forensic_input_items,
     review_instructions,
     run_controller_audits,
 )
@@ -79,6 +80,111 @@ def _record_reviews(
     manifest["reviews"]["quality-reviewer"] = quality
 
 
+def _review_feedback(reviews: tuple[dict, dict]) -> str:
+    payload = {
+        "material-reviewer": reviews[0],
+        "quality-reviewer": reviews[1],
+    }
+    return json.dumps(payload, ensure_ascii=False, indent=2)
+
+
+def _record_review_round(
+    manifest: dict,
+    material: dict,
+    quality: dict,
+    round_number: int,
+) -> None:
+    _record_reviews(manifest, material, quality)
+    manifest["reviews"][f"round-{round_number}"] = {
+        "material-reviewer": material,
+        "quality-reviewer": quality,
+    }
+
+
+def _block_for_repeated_changes(
+    store: RunStore,
+    manifest: dict,
+) -> dict:
+    manifest["stage"] = Stage.BLOCKED.value
+    manifest["active"] = False
+    store.save(manifest)
+    return manifest
+
+
+def _run_input_review_loop(
+    project_root: Path,
+    run_dir: Path,
+    question_id: str,
+    store: RunStore,
+    manifest: dict,
+    runner,
+    author: Path,
+    input_commit: str,
+    controller_audit,
+) -> tuple[dict, str]:
+    for round_number in range(1, 4):
+        review_workspaces = _refresh_review_worktrees(
+            project_root,
+            run_dir,
+            question_id,
+            input_commit,
+        )
+        reviews = _run_review_round(
+            run_dir,
+            runner,
+            review_workspaces,
+            controller_audit,
+        )
+        _record_review_round(
+            manifest,
+            reviews[0],
+            reviews[1],
+            round_number,
+        )
+        if any(result["status"] == "blocked" for result in reviews):
+            return _block_for_repeated_changes(store, manifest), input_commit
+        if not any(_has_blocking_findings(result) for result in reviews):
+            store.save(manifest)
+            return manifest, input_commit
+
+        manifest["repair_rounds"] += 1
+        if round_number == 3:
+            return _block_for_repeated_changes(store, manifest), input_commit
+
+        manifest["stage"] = transition(
+            Stage.INPUT_REVIEW,
+            "changes_requested",
+        ).value
+        store.save(manifest)
+        _advance(store, manifest, "input_resumed")
+        repair = _execute_task(
+            run_dir,
+            runner,
+            "author",
+            "input",
+            (
+                "材料审查未通过。逐条修复以下 findings，保留有唯一规则和"
+                "可验证证据的故意异常，并重新生成全部受影响文件。\n"
+                + _review_feedback(reviews)
+            ),
+            author,
+            forensic_input_items(author),
+        )
+        if (
+            repair["status"] == "blocked"
+            or repair["status"] == "changes_required"
+        ):
+            return _block_for_repeated_changes(store, manifest), input_commit
+        input_commit = _commit_author_draft(
+            store,
+            manifest,
+            author,
+            f"input-repair-{round_number}",
+        )
+        _advance(store, manifest, "input_review_started")
+    return _block_for_repeated_changes(store, manifest), input_commit
+
+
 def _run_review_round(
     run_dir: Path,
     runner,
@@ -88,13 +194,19 @@ def _run_review_round(
     jobs = (
         (
             "material-reviewer",
-            review_instructions("material-reviewer", "Evaluate materials."),
+            review_instructions(
+                "material-reviewer",
+                "Evaluate materials.",
+                workspaces["material-reviewer"],
+            ),
             "material_review",
+            forensic_input_items(workspaces["material-reviewer"]),
         ),
         (
             "quality-reviewer",
             review_instructions("quality-reviewer", "Evaluate exam quality."),
             "quality_review",
+            [],
         ),
     )
     with ThreadPoolExecutor(max_workers=2) as executor:
@@ -107,15 +219,20 @@ def _run_review_round(
                 stage,
                 instructions,
                 workspaces[agent],
+                required_files,
             ): agent
-            for agent, instructions, stage in jobs
+            for agent, instructions, stage, required_files in jobs
         }
         results = {
             futures[future]: future.result() for future in futures
         }
     gated = {}
     for agent, result in results.items():
-        updated = apply_audit_evidence_gate(agent, result)
+        updated = apply_audit_evidence_gate(
+            agent,
+            result,
+            workspaces[agent],
+        )
         if controller_audit is not None:
             control_findings = controller_audit(agent, workspaces[agent])
             updated = dict(updated)
@@ -268,22 +385,19 @@ def _run_workflow_impl(
         return manifest
     input_commit = _commit_author_draft(store, manifest, author, "input")
     _advance(store, manifest, "input_review_started")
-    review_workspaces = _refresh_review_worktrees(
+    manifest, input_commit = _run_input_review_loop(
         project_root,
         run_dir,
         question_id,
-        input_commit,
-    )
-    reviews = _run_review_round(
-        run_dir,
+        store,
+        manifest,
         runner,
-        review_workspaces,
+        author,
+        input_commit,
         controller_audit,
     )
-    _record_reviews(manifest, *reviews)
-    changed = _blocked_or_changed(store, manifest, reviews)
-    if changed:
-        return changed
+    if not manifest["active"]:
+        return manifest
     if not approve_input:
         store.save(manifest)
         return manifest

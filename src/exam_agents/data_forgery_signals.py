@@ -562,6 +562,68 @@ def audit_data_forgery_signals(project_root: Path) -> dict:
                     )
                 )
 
+        refund_before_payment = []
+        refund_exceeds_order = []
+        refund_units_exceed = []
+        for row in refunds:
+            order = latest.get(row["order_line_id"])
+            if not order:
+                continue
+            try:
+                if datetime.fromisoformat(row["completed_at"]) < datetime.fromisoformat(
+                    order["paid_at"]
+                ):
+                    refund_before_payment.append(row["refund_id"])
+                if float(row["refund_amount"]) > float(order["paid_amount"]) + 0.005:
+                    refund_exceeds_order.append(row["refund_id"])
+                if int(row["refund_units"]) > int(order["quantity"]):
+                    refund_units_exceed.append(row["refund_id"])
+            except (KeyError, ValueError):
+                continue
+
+        if refund_before_payment:
+            findings.append(
+                _finding(
+                    "FORGE-REFUND-BEFORE-PAYMENT",
+                    "high",
+                    refund_path,
+                    "completed_at/paid_at",
+                    (
+                        f"{len(refund_before_payment)} 条退款早于原订单支付，"
+                        f"示例: {', '.join(refund_before_payment[:3])}"
+                    ),
+                    "后续事件不能早于其前置事件；修正退款时间或原订单支付时间。",
+                )
+            )
+        if refund_exceeds_order:
+            findings.append(
+                _finding(
+                    "FORGE-REFUND-EXCEEDS-ORDER",
+                    "high",
+                    refund_path,
+                    "refund_amount/paid_amount",
+                    (
+                        f"{len(refund_exceeds_order)} 条退款金额超过原订单实付，"
+                        f"示例: {', '.join(refund_exceeds_order[:3])}"
+                    ),
+                    "退款金额不得超过对应订单实际支付金额，除非有单独的赔偿预算和明确规则。",
+                )
+            )
+        if refund_units_exceed:
+            findings.append(
+                _finding(
+                    "FORGE-REFUND-UNITS-EXCEED",
+                    "high",
+                    refund_path,
+                    "refund_units/quantity",
+                    (
+                        f"{len(refund_units_exceed)} 条退款件数超过原购买件数，"
+                        f"示例: {', '.join(refund_units_exceed[:3])}"
+                    ),
+                    "退款件数不得超过原购买件数；修正退款数量或订单数量。",
+                )
+            )
+
     if subscriptions:
         counts = Counter(
             int(row["first_orders"])

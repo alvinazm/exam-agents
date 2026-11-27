@@ -77,8 +77,36 @@ REQUIRED_AUDITS = {
     ),
 }
 
+MATERIAL_SEMANTIC_CHECKS = (
+    "semantic:entity_relation",
+    "semantic:temporal_order",
+    "semantic:numeric_bounds",
+    "semantic:aggregate_conservation",
+    "semantic:status_transition",
+    "semantic:period_unit_scope",
+    "semantic:source_authority",
+    "semantic:domain_invariant",
+    "semantic:ai_style_obvious",
+    "semantic:batch_generation_obvious",
+)
 
-def review_instructions(agent: str, base: str) -> str:
+
+def forensic_input_items(workspace: Path) -> list[str]:
+    input_dir = workspace / "input"
+    if not input_dir.is_dir():
+        return []
+    return sorted(
+        f"input/{path.relative_to(input_dir).as_posix()}"
+        for path in input_dir.rglob("*")
+        if path.is_file()
+    )
+
+
+def review_instructions(
+    agent: str,
+    base: str,
+    workspace: Path | None = None,
+) -> str:
     audits = REQUIRED_AUDITS[agent]
     lines = [
         base,
@@ -89,10 +117,35 @@ def review_instructions(agent: str, base: str) -> str:
         f"{audit.check_id} {audit.command}"
         for audit in audits
     )
+    if agent == "material-reviewer" and workspace is not None:
+        lines.extend(
+            [
+                "",
+                "开始前必须先读取并遵循：",
+                "$EXAM_AGENTS_HOME/agents/material-reviewer/FORENSIC_REVIEW.md",
+                "",
+                "必须逐份读取以下 input 文件；不能只看脚本结果、文件名或摘要：",
+                *forensic_input_items(workspace),
+                "",
+                "每个文件必须在 checked_items 中记录：",
+                *(
+                    f"material_forensic_review:{path}"
+                    for path in forensic_input_items(workspace)
+                ),
+                "",
+                "还必须完成并记录以下通用语义检查；不适用时记录 "
+                "semantic:<check>:not_applicable:<reason>：",
+                *MATERIAL_SEMANTIC_CHECKS,
+            ]
+        )
     return "\n".join(lines)
 
 
-def audit_evidence_findings(agent: str, result: dict) -> list[dict]:
+def audit_evidence_findings(
+    agent: str,
+    result: dict,
+    workspace: Path | None = None,
+) -> list[dict]:
     checked = set(result["checked_items"])
     commands = result["commands_run"]
     missing = [
@@ -102,30 +155,89 @@ def audit_evidence_findings(agent: str, result: dict) -> list[dict]:
         or not any(audit.executable in command for command in commands)
     ]
     if not missing:
-        return []
-    evidence = "; ".join(
-        f"{audit.check_id} 缺少 {audit.executable} 执行证据"
-        for audit in missing
-    )
-    return [
-        {
-            "id": f"AUD-{agent}-missing",
-            "severity": "high",
-            "classification": "specification_gap",
-            "file": "review-result",
-            "field": "checked_items/commands_run",
-            "evidence": evidence,
-            "required_action": (
-                "执行全部强制监测，记录 check_id 和实际命令后重新提交审查结果。"
-            ),
-        }
-    ]
+        evidence_findings = []
+    else:
+        evidence = "; ".join(
+            f"{audit.check_id} 缺少 {audit.executable} 执行证据"
+            for audit in missing
+        )
+        evidence_findings = [
+            {
+                "id": f"AUD-{agent}-missing",
+                "severity": "high",
+                "classification": "specification_gap",
+                "file": "review-result",
+                "field": "checked_items/commands_run",
+                "evidence": evidence,
+                "required_action": (
+                    "执行全部强制监测，记录 check_id 和实际命令后重新提交审查结果。"
+                ),
+            }
+        ]
+
+    if agent == "material-reviewer" and workspace is not None:
+        input_items = forensic_input_items(workspace)
+        missing_files = [
+            path
+            for path in input_items
+            if f"material_forensic_review:{path}" not in checked
+        ]
+        if missing_files:
+            evidence_findings.append(
+                {
+                    "id": "AUD-material-reviewer-input-files",
+                    "severity": "high",
+                    "classification": "specification_gap",
+                    "file": "input",
+                    "field": "checked_items",
+                    "evidence": (
+                        "缺少逐份语义审查证据: "
+                        + ", ".join(missing_files)
+                    ),
+                    "required_action": (
+                        "逐份读取全部 input 文件，并记录 "
+                        "material_forensic_review:<相对路径>。"
+                    ),
+                }
+            )
+        missing_semantics = [
+            check_id
+            for check_id in MATERIAL_SEMANTIC_CHECKS
+            if not any(
+                item == check_id
+                or item.startswith(f"{check_id}:not_applicable:")
+                for item in checked
+            )
+        ]
+        if missing_semantics:
+            evidence_findings.append(
+                {
+                    "id": "AUD-material-reviewer-semantic-checks",
+                    "severity": "high",
+                    "classification": "specification_gap",
+                    "file": "input",
+                    "field": "checked_items",
+                    "evidence": (
+                        "缺少通用语义检查证据: "
+                        + ", ".join(missing_semantics)
+                    ),
+                    "required_action": (
+                        "完成通用语义检查；不适用项写明理由并记录 "
+                        "semantic:<check>:not_applicable:<reason>。"
+                    ),
+                }
+            )
+    return evidence_findings
 
 
-def apply_audit_evidence_gate(agent: str, result: dict) -> dict:
+def apply_audit_evidence_gate(
+    agent: str,
+    result: dict,
+    workspace: Path | None = None,
+) -> dict:
     updated = dict(result)
     findings = list(updated["findings"])
-    findings.extend(audit_evidence_findings(agent, updated))
+    findings.extend(audit_evidence_findings(agent, updated, workspace))
     updated["findings"] = findings
     if findings:
         updated["status"] = "changes_required"

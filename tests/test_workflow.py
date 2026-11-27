@@ -1,5 +1,6 @@
 import json
 import subprocess
+from copy import deepcopy
 from pathlib import Path
 
 import pytest
@@ -65,6 +66,17 @@ REVIEW_AUDIT_EVIDENCE = {
             "data_realism_scan",
             "data_forgery_signals",
             "project_data_realism",
+            "material_forensic_review:input/a.csv",
+            "semantic:entity_relation",
+            "semantic:temporal_order",
+            "semantic:numeric_bounds",
+            "semantic:aggregate_conservation",
+            "semantic:status_transition",
+            "semantic:period_unit_scope",
+            "semantic:source_authority",
+            "semantic:domain_invariant",
+            "semantic:ai_style_obvious",
+            "semantic:batch_generation_obvious",
         ],
         "commands_run": [
             "python3 check_data_realism_design.py",
@@ -93,7 +105,7 @@ def responses(review_status="passed", compliant=True):
     def review_result(stage, status):
         payload = result(status=status)
         if compliant:
-            payload.update(REVIEW_AUDIT_EVIDENCE[stage])
+            payload.update(deepcopy(REVIEW_AUDIT_EVIDENCE[stage]))
         return payload
 
     return {
@@ -130,7 +142,7 @@ def test_success_path_reaches_human_review_then_releases(tmp_path):
     assert released["stage"] == "RELEASED"
 
 
-def test_material_high_finding_requires_changes(tmp_path):
+def test_material_high_finding_blocks_after_three_repair_rounds(tmp_path):
     project = make_project(tmp_path / "project")
     runs = tmp_path / "runs"
     manifest = run_mock_workflow(
@@ -141,8 +153,8 @@ def test_material_high_finding_requires_changes(tmp_path):
         approve_input=True,
     )
 
-    assert manifest["stage"] == "CHANGES_REQUIRED"
-    assert manifest["repair_rounds"] == 1
+    assert manifest["stage"] == "BLOCKED"
+    assert manifest["repair_rounds"] == 3
     assert not (runs / "q1" / "gates" / "input-freeze.json").exists()
 
 
@@ -312,6 +324,11 @@ def test_reviewer_tasks_list_required_style_and_realism_audits(tmp_path):
     assert "audit_data_realism.py" in material_task["instructions"]
     assert "audit_data_forgery_signals.py" in material_task["instructions"]
     assert "validate_data_realism.py" in material_task["instructions"]
+    assert "material_forensic_review:input/a.csv" in material_task["instructions"]
+    assert "input/a.csv" in material_task["required_files"]
+    assert "FORENSIC_REVIEW.md" in material_task["instructions"]
+    assert "semantic:temporal_order" in material_task["instructions"]
+    assert "semantic:batch_generation_obvious" in material_task["instructions"]
     assert "audit_package_style.py" in quality_task["instructions"]
     assert "audit_project_style.py" in quality_task["instructions"]
     assert "audit_structured_style.py" in quality_task["instructions"]
@@ -329,7 +346,8 @@ def test_passed_review_without_required_audit_evidence_is_blocked(tmp_path):
         approve_input=True,
     )
 
-    assert manifest["stage"] == "CHANGES_REQUIRED"
+    assert manifest["stage"] == "BLOCKED"
+    assert manifest["repair_rounds"] == 3
 
 
 def test_controller_audit_failure_blocks_passed_review(tmp_path, monkeypatch):
@@ -376,6 +394,7 @@ def test_controller_audit_failure_blocks_passed_review(tmp_path, monkeypatch):
         approve_input=True,
     )
 
-    assert manifest["stage"] == "CHANGES_REQUIRED"
+    assert manifest["stage"] == "BLOCKED"
+    assert manifest["repair_rounds"] == 3
     assert ("material-reviewer", "material-review") in calls
     assert ("quality-reviewer", "quality-review") in calls
