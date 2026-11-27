@@ -21,9 +21,12 @@
 
 ## AI 内容痕迹检查
 
-- 运行 `audit_package_style.py`，覆盖题目说明、Query、全部 input Markdown 和参考答案正文。
+- 必须运行 `audit_package_style.py`，覆盖题目说明、Query、全部 input Markdown 和参考答案正文。
+- 必须运行 `audit_project_style.py`，覆盖 docs/reviews、docs/specs、input、output 和根目录审计报告中的相关 Markdown。
+- 必须运行 `audit_structured_style.py`，覆盖 input 和 output 中的全部 CSV，以及输出 JSON 中的自然语言值。
 - 检查模板化符号、机器腔调、重复句式、装饰性标题、空泛过渡语和可跨题目复用的套话。
 - AI 文风检查只能识别文本特征，不得把风险分为 0 写成“证明不是 AI 生成”。
 - 自动检查通过后仍需人工通读，确认每段包含具体对象、事实、判断、限制或行动。
+- 在 `checked_items` 中记录 `ai_style_markdown`、`ai_style_project` 和 `ai_style_structured`，在 `commands_run` 中记录三个审计脚本的实际运行命令。
 
 每个 finding 必须可回指文件与字段，并区分材料缺陷、规格缺口、故意异常和模型错误。不得修改答案或题目文件。

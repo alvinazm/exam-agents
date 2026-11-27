@@ -57,30 +57,55 @@ def result(task_id="placeholder", status="passed", findings=None):
     }
 
 
-def responses(review_status="passed"):
+REVIEW_AUDIT_EVIDENCE = {
+    "material_review": {
+        "checked_items": [
+            "checked",
+            "data_realism_design",
+            "data_realism_scan",
+            "project_data_realism",
+        ],
+        "commands_run": [
+            "python3 check_data_realism_design.py",
+            "python3 audit_data_realism.py",
+            "python3 validate_data_realism.py",
+        ],
+    },
+    "quality_review": {
+        "checked_items": [
+            "checked",
+            "ai_style_markdown",
+            "ai_style_project",
+            "ai_style_structured",
+        ],
+        "commands_run": [
+            "python3 audit_package_style.py",
+            "python3 audit_project_style.py",
+            "python3 audit_structured_style.py",
+        ],
+    },
+}
+
+
+def responses(review_status="passed", compliant=True):
+    def review_result(stage, status):
+        payload = result(status=status)
+        if compliant:
+            payload.update(REVIEW_AUDIT_EVIDENCE[stage])
+        return payload
+
     return {
         "coordinator_check": result(),
         "design": result(),
         "input": result(),
-        "material_review": result(
+        "material_review": review_result(
+            "material_review",
             status=review_status,
-            findings=(
-                [
-                    {
-                        "id": "F-1",
-                        "severity": "high",
-                        "classification": "material_defect",
-                        "file": "input/a.csv",
-                        "field": "a",
-                        "evidence": "bad",
-                        "required_action": "repair",
-                    }
-                ]
-                if review_status == "changes_required"
-                else []
-            ),
         ),
-        "quality_review": result(status=review_status),
+        "quality_review": review_result(
+            "quality_review",
+            status=review_status,
+        ),
         "output_build": result(),
     }
 
@@ -182,7 +207,11 @@ def test_reviewers_see_latest_author_draft(tmp_path):
     assert (runs / "q1" / "worktrees" / "quality-review" / "input" / "new.txt").is_file()
 
 
-def test_real_workflow_uses_agent_specific_runners(tmp_path):
+def test_real_workflow_uses_agent_specific_runners(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "exam_agents.workflow.run_controller_audits",
+        lambda agent, workspace: [],
+    )
     project = make_project(tmp_path / "project")
     runs = tmp_path / "runs"
     used = []
@@ -244,3 +273,105 @@ def test_real_workflow_marks_blocked_after_invalid_agent_output(tmp_path):
 
     assert manifest["stage"] == "BLOCKED"
     assert manifest["active"] is False
+
+
+def test_reviewer_tasks_list_required_style_and_realism_audits(tmp_path):
+    project = make_project(tmp_path / "project")
+    runs = tmp_path / "runs"
+    run_mock_workflow(
+        project,
+        runs,
+        "q1",
+        MockHarnessRunner(responses()),
+        approve_input=True,
+    )
+
+    material_task = json.loads(
+        next((runs / "q1" / "tasks" / "material-reviewer").glob("*.json"))
+        .read_text(encoding="utf-8")
+    )
+    quality_task = json.loads(
+        next((runs / "q1" / "tasks" / "quality-reviewer").glob("*.json"))
+        .read_text(encoding="utf-8")
+    )
+
+    assert {
+        "data_realism_design",
+        "data_realism_scan",
+        "project_data_realism",
+    } <= set(material_task["instructions"].split())
+    assert {
+        "ai_style_markdown",
+        "ai_style_project",
+        "ai_style_structured",
+    } <= set(quality_task["instructions"].split())
+    assert "check_data_realism_design.py" in material_task["instructions"]
+    assert "audit_data_realism.py" in material_task["instructions"]
+    assert "validate_data_realism.py" in material_task["instructions"]
+    assert "audit_package_style.py" in quality_task["instructions"]
+    assert "audit_project_style.py" in quality_task["instructions"]
+    assert "audit_structured_style.py" in quality_task["instructions"]
+
+
+def test_passed_review_without_required_audit_evidence_is_blocked(tmp_path):
+    project = make_project(tmp_path / "project")
+    runs = tmp_path / "runs"
+
+    manifest = run_mock_workflow(
+        project,
+        runs,
+        "q1",
+        MockHarnessRunner(responses(compliant=False)),
+        approve_input=True,
+    )
+
+    assert manifest["stage"] == "CHANGES_REQUIRED"
+
+
+def test_controller_audit_failure_blocks_passed_review(tmp_path, monkeypatch):
+    calls = []
+
+    def failing_audit(agent, workspace):
+        calls.append((agent, workspace.name))
+        if agent != "quality-reviewer":
+            return []
+        return [
+            {
+                "id": "CTRL-1",
+                "severity": "high",
+                "classification": "material_defect",
+                "file": "input/materials.csv",
+                "field": "note",
+                "evidence": "结构化字段仍含模板套话",
+                "required_action": "改写并重新执行审计",
+            }
+        ]
+
+    monkeypatch.setattr(
+        "exam_agents.workflow.run_controller_audits",
+        failing_audit,
+        raising=False,
+    )
+    project = make_project(tmp_path / "project")
+    runs = tmp_path / "runs"
+    runners = {
+        name: MockHarnessRunner(responses())
+        for name in (
+            "coordinator",
+            "author",
+            "material-reviewer",
+            "quality-reviewer",
+        )
+    }
+
+    manifest = run_real_workflow(
+        project,
+        runs,
+        "q1",
+        runners,
+        approve_input=True,
+    )
+
+    assert manifest["stage"] == "CHANGES_REQUIRED"
+    assert ("material-reviewer", "material-review") in calls
+    assert ("quality-reviewer", "quality-review") in calls

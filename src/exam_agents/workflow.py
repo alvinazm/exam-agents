@@ -7,6 +7,11 @@ from .dispatch import dispatch_stage
 from .deepseek_runner import InvalidAgentOutputError
 from .freeze import freeze_inputs, verify_hashes
 from .gitops import GitRepo
+from .review_audits import (
+    apply_audit_evidence_gate,
+    review_instructions,
+    run_controller_audits,
+)
 from .run_store import RunStore
 from .state import Stage, transition
 from .submit import submit_result
@@ -78,10 +83,19 @@ def _run_review_round(
     run_dir: Path,
     runner,
     workspaces: dict[str, Path],
+    controller_audit=None,
 ) -> tuple[dict, dict]:
     jobs = (
-        ("material-reviewer", "Evaluate materials.", "material_review"),
-        ("quality-reviewer", "Evaluate exam quality.", "quality_review"),
+        (
+            "material-reviewer",
+            review_instructions("material-reviewer", "Evaluate materials."),
+            "material_review",
+        ),
+        (
+            "quality-reviewer",
+            review_instructions("quality-reviewer", "Evaluate exam quality."),
+            "quality_review",
+        ),
     )
     with ThreadPoolExecutor(max_workers=2) as executor:
         futures = {
@@ -99,7 +113,21 @@ def _run_review_round(
         results = {
             futures[future]: future.result() for future in futures
         }
-    return results["material-reviewer"], results["quality-reviewer"]
+    gated = {}
+    for agent, result in results.items():
+        updated = apply_audit_evidence_gate(agent, result)
+        if controller_audit is not None:
+            control_findings = controller_audit(agent, workspaces[agent])
+            updated = dict(updated)
+            updated["findings"] = [
+                *updated["findings"],
+                *control_findings,
+            ]
+            if control_findings:
+                updated["status"] = "changes_required"
+        submit_result(run_dir, updated["task_id"], updated)
+        gated[agent] = updated
+    return gated["material-reviewer"], gated["quality-reviewer"]
 
 
 def _blocked_or_changed(
@@ -179,6 +207,7 @@ def _run_workflow_impl(
     runner,
     approve_input: bool,
     coordinator_check: bool,
+    controller_audit=None,
 ) -> dict:
     project_root = project_root.resolve()
     store = RunStore(runs_root)
@@ -245,7 +274,12 @@ def _run_workflow_impl(
         question_id,
         input_commit,
     )
-    reviews = _run_review_round(run_dir, runner, review_workspaces)
+    reviews = _run_review_round(
+        run_dir,
+        runner,
+        review_workspaces,
+        controller_audit,
+    )
     _record_reviews(manifest, *reviews)
     changed = _blocked_or_changed(store, manifest, reviews)
     if changed:
@@ -280,7 +314,12 @@ def _run_workflow_impl(
         question_id,
         output_commit,
     )
-    reviews = _run_review_round(run_dir, runner, review_workspaces)
+    reviews = _run_review_round(
+        run_dir,
+        runner,
+        review_workspaces,
+        controller_audit,
+    )
     _record_reviews(manifest, *reviews)
     changed = _blocked_or_changed(store, manifest, reviews)
     if changed:
@@ -296,6 +335,7 @@ def _run_workflow(
     runner,
     approve_input: bool,
     coordinator_check: bool,
+    controller_audit=None,
 ) -> dict:
     try:
         return _run_workflow_impl(
@@ -305,6 +345,7 @@ def _run_workflow(
             runner,
             approve_input,
             coordinator_check,
+            controller_audit,
         )
     except InvalidAgentOutputError as exc:
         store = RunStore(runs_root)
@@ -330,6 +371,7 @@ def run_mock_workflow(
         runner,
         approve_input,
         coordinator_check=False,
+        controller_audit=None,
     )
 
 
@@ -354,6 +396,7 @@ def run_real_workflow(
         runners,
         approve_input,
         coordinator_check=True,
+        controller_audit=run_controller_audits,
     )
 
 

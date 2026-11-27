@@ -75,6 +75,9 @@ def test_uses_workspace_home_and_sdk_profile(tmp_path, monkeypatch):
     assert instance.kwargs["env"]["DSH_AGENTS_HOME"] == str(
         Path.home() / ".codex"
     )
+    assert instance.kwargs["env"]["EXAM_AGENTS_HOME"] == str(
+        Path(__file__).resolve().parents[1]
+    )
     prompt = instance.calls[0][0]
     assert '"title": "Exam Agent Result"' in prompt
     assert '"findings"' in prompt

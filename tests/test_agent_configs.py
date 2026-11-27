@@ -41,4 +41,16 @@ def test_quality_reviewer_owns_difficulty_and_ai_style_checks():
     assert "难度设计检查.md" in prompt
     assert "三模型" in prompt
     assert "audit_package_style.py" in prompt
+    assert "audit_project_style.py" in prompt
+    assert "audit_structured_style.py" in prompt
     assert "AI 文风" in prompt
+
+
+def test_reviewers_and_author_own_data_forgery_checks():
+    for agent in ("author", "material-reviewer"):
+        prompt = (
+            ROOT / "agents" / agent / "AGENT.md"
+        ).read_text(encoding="utf-8")
+        assert "check_data_realism_design.py" in prompt
+        assert "audit_data_realism.py" in prompt
+        assert "validate_data_realism.py" in prompt

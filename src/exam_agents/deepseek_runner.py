@@ -112,6 +112,7 @@ class DeepSeekRunner:
             env={
                 "DSH_PERMISSION_MODE": self.config.permission_mode,
                 "PYTHONDONTWRITEBYTECODE": "1",
+                "EXAM_AGENTS_HOME": str(Path(__file__).resolve().parents[2]),
                 **(
                     {
                         "DSH_AGENTS_HOME": str(

@@ -1,0 +1,249 @@
+import os
+import shlex
+import subprocess
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+from .structured_style import audit_structured_prose
+
+
+@dataclass(frozen=True)
+class RequiredAudit:
+    check_id: str
+    command: str
+    executable: str
+
+
+REQUIRED_AUDITS = {
+    "quality-reviewer": (
+        RequiredAudit(
+            check_id="ai_style_markdown",
+            command=(
+                'python3 "$DSH_AGENTS_HOME/skills/rubrics-growth-exam/scripts/'
+                'audit_package_style.py" --project-root .'
+            ),
+            executable="audit_package_style.py",
+        ),
+        RequiredAudit(
+            check_id="ai_style_project",
+            command=(
+                'python3 "$EXAM_AGENTS_HOME/scripts/audit_project_style.py" '
+                "--project-root ."
+            ),
+            executable="audit_project_style.py",
+        ),
+        RequiredAudit(
+            check_id="ai_style_structured",
+            command=(
+                'python3 "$EXAM_AGENTS_HOME/scripts/audit_structured_style.py" '
+                "--project-root ."
+            ),
+            executable="audit_structured_style.py",
+        ),
+    ),
+    "material-reviewer": (
+        RequiredAudit(
+            check_id="data_realism_design",
+            command=(
+                'python3 "$DSH_AGENTS_HOME/skills/rubrics-growth-exam/scripts/'
+                'check_data_realism_design.py" '
+                "--design docs/reviews/数据真实性设计检查.md"
+            ),
+            executable="check_data_realism_design.py",
+        ),
+        RequiredAudit(
+            check_id="data_realism_scan",
+            command=(
+                'python3 "$DSH_AGENTS_HOME/skills/rubrics-growth-exam/scripts/'
+                'audit_data_realism.py" --project-root .'
+            ),
+            executable="audit_data_realism.py",
+        ),
+        RequiredAudit(
+            check_id="project_data_realism",
+            command="python3 scripts/validate_data_realism.py",
+            executable="validate_data_realism.py",
+        ),
+    ),
+}
+
+
+def review_instructions(agent: str, base: str) -> str:
+    audits = REQUIRED_AUDITS[agent]
+    lines = [
+        base,
+        "",
+        "必须执行以下监测，并在 checked_items 和 commands_run 中留下对应证据：",
+    ]
+    lines.extend(
+        f"{audit.check_id} {audit.command}"
+        for audit in audits
+    )
+    return "\n".join(lines)
+
+
+def audit_evidence_findings(agent: str, result: dict) -> list[dict]:
+    checked = set(result["checked_items"])
+    commands = result["commands_run"]
+    missing = [
+        audit
+        for audit in REQUIRED_AUDITS[agent]
+        if audit.check_id not in checked
+        or not any(audit.executable in command for command in commands)
+    ]
+    if not missing:
+        return []
+    evidence = "; ".join(
+        f"{audit.check_id} 缺少 {audit.executable} 执行证据"
+        for audit in missing
+    )
+    return [
+        {
+            "id": f"AUD-{agent}-missing",
+            "severity": "high",
+            "classification": "specification_gap",
+            "file": "review-result",
+            "field": "checked_items/commands_run",
+            "evidence": evidence,
+            "required_action": (
+                "执行全部强制监测，记录 check_id 和实际命令后重新提交审查结果。"
+            ),
+        }
+    ]
+
+
+def apply_audit_evidence_gate(agent: str, result: dict) -> dict:
+    updated = dict(result)
+    findings = list(updated["findings"])
+    findings.extend(audit_evidence_findings(agent, updated))
+    updated["findings"] = findings
+    if findings:
+        updated["status"] = "changes_required"
+    return updated
+
+
+def _command_finding(
+    audit: RequiredAudit,
+    action: str,
+) -> dict:
+    return {
+        "id": f"CTRL-{audit.check_id}",
+        "severity": "high",
+        "classification": "specification_gap",
+        "file": ".",
+        "field": audit.executable,
+        "evidence": action,
+        "required_action": (
+            f"补齐或修复 {audit.executable} 的审计输入，重新执行全部审查。"
+        ),
+    }
+
+
+def _run_required_command(
+    audit: RequiredAudit,
+    workspace: Path,
+) -> list[dict]:
+    env = {
+        **os.environ,
+        "DSH_AGENTS_HOME": os.environ.get(
+            "DSH_AGENTS_HOME",
+            str(Path.home() / ".codex"),
+        ),
+        "EXAM_AGENTS_HOME": os.environ.get(
+            "EXAM_AGENTS_HOME",
+            str(Path(__file__).resolve().parents[2]),
+        ),
+    }
+    command = shlex.split(audit.command)
+    for key, value in env.items():
+        command = [
+            part.replace(f"${{{key}}}", value).replace(f"${key}", value)
+            for part in command
+        ]
+    if command and command[0] == "python3":
+        command[0] = sys.executable
+    executable = command[1] if len(command) > 1 else ""
+    if executable and not Path(executable).is_file():
+        return [
+            _command_finding(
+                audit,
+                f"审计脚本不存在: {executable}",
+            )
+        ]
+    completed = subprocess.run(
+        command,
+        cwd=workspace,
+        text=True,
+        capture_output=True,
+        check=False,
+        env=env,
+    )
+    if completed.returncode == 0:
+        return []
+    output = (completed.stdout or completed.stderr).strip()
+    if len(output) > 1200:
+        output = output[:1200] + "..."
+    return [
+        _command_finding(
+            audit,
+            output or f"审计命令退出码为 {completed.returncode}",
+        )
+    ]
+
+
+def run_controller_audits(agent: str, workspace: Path) -> list[dict]:
+    """Run deterministic review gates instead of trusting agent self-report."""
+    audits = REQUIRED_AUDITS[agent]
+    findings: list[dict] = []
+
+    for audit in audits:
+        if audit.executable == "audit_structured_style.py":
+            continue
+        if audit.executable == "validate_data_realism.py":
+            path = workspace / "scripts" / audit.executable
+            if not path.is_file():
+                findings.append(
+                    _command_finding(
+                        audit,
+                        f"项目专用校验器不存在: {path.relative_to(workspace)}",
+                    )
+                )
+                continue
+            command = [sys.executable, f"scripts/{audit.executable}"]
+            completed = subprocess.run(
+                command,
+                cwd=workspace,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            if completed.returncode != 0:
+                output = (completed.stdout or completed.stderr).strip()
+                findings.append(
+                    _command_finding(
+                        audit,
+                        output or f"项目专用校验器退出码为 {completed.returncode}",
+                    )
+                )
+            continue
+        findings.extend(_run_required_command(audit, workspace))
+
+    if agent == "quality-reviewer":
+        payload = audit_structured_prose(workspace)
+        for index, finding in enumerate(payload["findings"], start=1):
+            findings.append(
+                {
+                    "id": f"CTRL-AI-STRUCTURED-{index}",
+                    "severity": "high",
+                    "classification": "material_defect",
+                    "file": finding["file"],
+                    "field": finding["field"],
+                    "evidence": (
+                        f"{finding['value']}；问题: "
+                        + "、".join(finding["issues"])
+                    ),
+                    "required_action": "改写结构化材料中的机器腔调或格式痕迹。",
+                }
+            )
+    return findings

@@ -50,7 +50,7 @@
 | 出题主笔 Agent | 是，仅 author worktree | 使用 `rubrics-growth-exam` 完成设计、input、Query、答案与 Rubrics |
 | 材料审查 Agent | 否 | 独立核查矛盾、遗漏、时间顺序、业务常识、数据真实性、预留坑和材料问题 |
 | 考试质量审查 Agent | 否 | 独立核查泄漏、题目精简度、格式、计算、正文一致性、Rubrics 和评分 |
-| 控制层脚本 | 只在控制仓库和 Git 元数据中 | 创建 worktree、提交草稿、冻结哈希、调用 Harness、校验 schema、执行最终合并 |
+| 控制层脚本 | 只在控制仓库和 Git 元数据中 | 创建 worktree、提交草稿、冻结哈希、调用 Harness、校验 schema、强制重跑审查审计、执行最终合并 |
 
 控制层是状态的唯一权威。协调 Agent 可以提出下一步，但只有控制层脚本能推进状态。
 
@@ -195,6 +195,8 @@ INIT
 
 主笔只能修改 `worktrees/author/`。不得执行最终 merge、tag 或 push。
 
+主笔生成 input 和 output 后都要先完成三项文风检查：`audit_package_style.py`、`audit_project_style.py` 和 `audit_structured_style.py`。生成 input 后还要运行 `check_data_realism_design.py`、`audit_data_realism.py` 和项目专用 `validate_data_realism.py`。这些问题不能留给审查 Agent 首次发现。
+
 ## 9. 材料审查
 
 材料审查只读。检查范围：
@@ -206,6 +208,9 @@ INIT
 - 设计内预留坑是否仍存在且可唯一处理。
 - `answer4.csv` 的每个材料问题是否真实、准确、无遗漏，且没有把普通建议当成材料问题。
 - 材料问题与故意难度是否被正确区分。
+- 必须运行 `check_data_realism_design.py`、`audit_data_realism.py` 和项目专用 `validate_data_realism.py`。
+- 检查固定比例批量生成、连续或语义 ID、异常集中、午夜时间戳、无促销峰谷、整齐价格、机械退款、保质期漂移、跨系统快照和阈值精准卡位。
+- 三个数据真实性命令的 `check_id` 和实际命令都必须写入 result；缺少任一证据时审查结果不得为 `passed`。
 
 ## 10. 考试质量审查
 
@@ -217,11 +222,14 @@ INIT
 - Query 是否无独立数字、附件名泄漏、步骤式提示和答案泄漏。
 - 题目说明是否符合业务负责人派活语气。
 - 运行 `audit_package_style.py`，检查题目说明、Query、全部 input Markdown 和答案正文的 AI 文风风险。
+- 运行 `audit_project_style.py`，检查 docs/reviews、docs/specs、input、output 和根目录审计报告中的相关 Markdown。
+- 运行 `audit_structured_style.py`，检查 input 和 output 的全部 CSV，以及 Rubrics 等 JSON 中的自然语言值。
 - AI 文风检查只识别模板化符号、机器腔调、重复句式和通用套话，不能证明文本一定由 AI 生成。
 - output 文件名、表头、枚举、分隔符、精度、空值和对象覆盖。
 - 正文、CSV、Rubrics 和评分之间是否一致。
 - Rubrics 条数、等级、描述长度、事实来源和覆盖范围。
 - 参考答案是否满足当前 Rubrics，并独立复算关键数字。
+- 三项文风检查的 `check_id` 和实际命令都必须写入 result；缺少任一证据时审查结果不得为 `passed`。
 
 ## 11. Worktree、提交与冻结
 
@@ -232,6 +240,8 @@ INIT
 - `quality-review`：只读，由控制层从同一 draft commit 创建。
 
 主笔完成一个阶段后，由控制层在题目仓库中提交 `draft-N`。审查 worktree 必须从对应 `draft-N` 创建；主笔的未提交修改不得进入审查快照。
+
+审查 Agent 返回结果后，控制层不直接采信 `passed`。控制层重新执行材料真实性、Markdown 文风和结构化材料文风审计；脚本失败、项目校验器缺失或 Agent 未记录必需命令时，控制层追加高危 finding 并把本轮改为 `CHANGES_REQUIRED`。
 
 审查发现问题后：
 
@@ -276,6 +286,10 @@ INIT
 - 两个审查 Agent 并行执行且结果可稳定汇总。
 - 非法 Agent JSON 被拒绝。
 - 审查 Agent 写题目文件被阻止。
+- 审查 Agent 声称通过但缺少文风或数据真实性命令证据时被阻断。
+- 控制层独立重跑审计失败时被阻断。
+- CSV、Rubrics JSON 中的模板套话和装饰符号能被结构化文风审计发现。
+- 项目完整 Markdown 范围被 `audit_project_style.py` 覆盖。
 - 输入哈希变化触发 `INPUT_INVALIDATED`。
 - 同一时间启动第二道题被拒绝。
 - 缺少人工审批时禁止 tag、merge 和 push。
@@ -304,6 +318,7 @@ Web 界面、多题并发、自动业务裁决和自动降低审查标准不在�
 - 一个示例题目可以从 `INIT` 走完到 `RELEASED`。
 - 任一脚本闸门失败都不能推进状态。
 - 任一审查高危问题都能阻止 input 冻结或最终发布。
+- AI 文风与数据伪造审计由主笔、审查 Agent 和控制层三层执行，任一缺失都阻止通过。
 - 输入文件任何变化都能触发下游失效。
 - 两个审查 Agent 均不能修改题目 worktree。
 - Task 和 Result 100% 通过 JSON Schema。
