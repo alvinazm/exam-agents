@@ -83,7 +83,7 @@ exam-agents/
 runs/<question_id>/
 ├── manifest.json
 ├── tasks/
-├── reports/
+├── reports/                    # 每个 Agent 的 result JSON 和 Markdown 执行报告
 ├── gates/
 ├── logs/
 ├── homes/
@@ -163,6 +163,8 @@ INIT
 ```
 
 每次任务消息必须携带完整 `result.schema.json`。Agent 输出若不是 JSON object 或不符合 Schema，控制层在同一 session 中重试一次；第二次失败必须停止并进入 `BLOCKED`。
+
+控制层接收合法 result 后，同时写入 `reports/<agent>/<task_id>.json` 和同名 `.md` 报告。Markdown 报告包含任务说明、状态、检查项、实际命令、findings、产物和哈希，供出题主笔和人工直接审阅。
 
 `findings` 必须包含：
 
@@ -293,6 +295,7 @@ INIT
 - 修复后生成新 draft 并使旧审查失效。
 - 两个审查 Agent 并行执行且结果可稳定汇总。
 - 非法 Agent JSON 被拒绝。
+- 每个 Agent result 同时生成结构化 JSON 和 Markdown 报告。
 - 审查 Agent 写题目文件被阻止。
 - 审查 Agent 声称通过但缺少文风或数据真实性命令证据时被阻断。
 - 材料审查 Agent 未逐份读取 input、缺少文件级证据或缺少通用常识检查时被阻断。
