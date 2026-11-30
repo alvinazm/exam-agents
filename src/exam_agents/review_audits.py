@@ -151,7 +151,11 @@ def audit_evidence_findings(
     missing = [
         audit
         for audit in REQUIRED_AUDITS[agent]
-        if audit.check_id not in checked
+        if not any(
+            item == audit.check_id
+            or item.startswith(f"{audit.check_id}:")
+            for item in checked
+        )
         or not any(audit.executable in command for command in commands)
     ]
     if not missing:
@@ -180,7 +184,11 @@ def audit_evidence_findings(
         missing_files = [
             path
             for path in input_items
-            if f"material_forensic_review:{path}" not in checked
+            if not any(
+                item == f"material_forensic_review:{path}"
+                or item.startswith(f"material_forensic_review:{path}:")
+                for item in checked
+            )
         ]
         if missing_files:
             evidence_findings.append(
@@ -205,7 +213,7 @@ def audit_evidence_findings(
             for check_id in MATERIAL_SEMANTIC_CHECKS
             if not any(
                 item == check_id
-                or item.startswith(f"{check_id}:not_applicable:")
+                or item.startswith(f"{check_id}:")
                 for item in checked
             )
         ]

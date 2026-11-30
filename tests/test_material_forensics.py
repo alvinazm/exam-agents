@@ -49,3 +49,32 @@ def test_material_review_requires_all_generic_semantic_checks(tmp_path):
         finding["id"] == "AUD-material-reviewer-semantic-checks"
         for finding in manifest["reviews"]["material-reviewer"]["findings"]
     )
+
+
+def test_material_review_accepts_evidence_with_appended_details(tmp_path):
+    project = make_project(tmp_path / "project")
+    runs = tmp_path / "runs"
+    payloads = responses()
+    checked = payloads["material_review"]["checked_items"]
+    checked[:] = [
+        (
+            f"{item}:reviewed"
+            if item.startswith("material_forensic_review:")
+            else f"{item}:passed"
+        )
+        for item in checked
+    ]
+
+    manifest = run_mock_workflow(
+        project,
+        runs,
+        "q1",
+        MockHarnessRunner(payloads),
+        approve_input=True,
+    )
+
+    material_review = manifest["reviews"]["material-reviewer"]
+    assert not any(
+        finding["id"].startswith("AUD-material-reviewer")
+        for finding in material_review["findings"]
+    )
