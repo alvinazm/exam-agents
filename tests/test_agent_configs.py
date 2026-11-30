@@ -63,3 +63,20 @@ def test_reviewers_and_author_own_data_forgery_checks():
         ROOT / "agents" / "material-reviewer" / "AGENT.md"
     ).read_text(encoding="utf-8")
     assert "FORENSIC_REVIEW.md" in material_prompt
+
+
+def test_author_and_material_reviewer_require_atomic_lineage_artifacts():
+    expected_terms = (
+        "数据血缘.json",
+        "audit_data_lineage.py",
+        "input/process",
+        "numeric_conservation",
+        "state_consistency",
+        "temporal_order",
+    )
+    for agent in ("author", "material-reviewer"):
+        prompt = (
+            ROOT / "agents" / agent / "AGENT.md"
+        ).read_text(encoding="utf-8")
+        for term in expected_terms:
+            assert term in prompt

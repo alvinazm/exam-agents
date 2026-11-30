@@ -62,6 +62,7 @@ REVIEW_AUDIT_EVIDENCE = {
     "material_review": {
         "checked_items": [
             "checked",
+            "data_lineage",
             "data_realism_design",
             "data_realism_scan",
             "data_forgery_signals",
@@ -79,6 +80,7 @@ REVIEW_AUDIT_EVIDENCE = {
             "semantic:batch_generation_obvious",
         ],
         "commands_run": [
+            "python3 audit_data_lineage.py --project-root .",
             "python3 check_data_realism_design.py",
             "python3 audit_data_realism.py",
             "python3 audit_data_forgery_signals.py",
@@ -310,6 +312,7 @@ def test_reviewer_tasks_list_required_style_and_realism_audits(tmp_path):
     )
 
     assert {
+        "data_lineage",
         "data_realism_design",
         "data_realism_scan",
         "data_forgery_signals",
@@ -321,6 +324,7 @@ def test_reviewer_tasks_list_required_style_and_realism_audits(tmp_path):
         "ai_style_structured",
     } <= set(quality_task["instructions"].split())
     assert "check_data_realism_design.py" in material_task["instructions"]
+    assert "audit_data_lineage.py" in material_task["instructions"]
     assert "audit_data_realism.py" in material_task["instructions"]
     assert "audit_data_forgery_signals.py" in material_task["instructions"]
     assert "validate_data_realism.py" in material_task["instructions"]
@@ -332,6 +336,31 @@ def test_reviewer_tasks_list_required_style_and_realism_audits(tmp_path):
     assert "audit_package_style.py" in quality_task["instructions"]
     assert "audit_project_style.py" in quality_task["instructions"]
     assert "audit_structured_style.py" in quality_task["instructions"]
+
+
+def test_author_tasks_require_lineage_before_final_projection(tmp_path):
+    project = make_project(tmp_path / "project")
+    runs = tmp_path / "runs"
+    run_mock_workflow(
+        project,
+        runs,
+        "q1",
+        MockHarnessRunner(responses()),
+        approve_input=True,
+    )
+    author_tasks = [
+        json.loads(path.read_text(encoding="utf-8"))
+        for path in (runs / "q1" / "tasks" / "author").glob("*.json")
+    ]
+    instructions = {
+        task["stage"]: task["instructions"]
+        for task in author_tasks
+    }
+
+    assert "docs/specs/数据血缘.json" in instructions["design"]
+    assert "atomic_objects" in instructions["design"]
+    assert "input/process" in instructions["input"]
+    assert "audit_data_lineage.py" in instructions["input"]
 
 
 def test_passed_review_without_required_audit_evidence_is_blocked(tmp_path):

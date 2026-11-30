@@ -78,3 +78,32 @@ def test_material_review_accepts_evidence_with_appended_details(tmp_path):
         finding["id"].startswith("AUD-material-reviewer")
         for finding in material_review["findings"]
     )
+
+
+def test_material_review_accepts_fullwidth_evidence_separator(tmp_path):
+    project = make_project(tmp_path / "project")
+    runs = tmp_path / "runs"
+    payloads = responses()
+    checked = payloads["material_review"]["checked_items"]
+    checked[:] = [
+        (
+            f"{item}：逐份复核完成"
+            if item.startswith("material_forensic_review:")
+            else item
+        )
+        for item in checked
+    ]
+
+    manifest = run_mock_workflow(
+        project,
+        runs,
+        "q1",
+        MockHarnessRunner(payloads),
+        approve_input=True,
+    )
+
+    material_review = manifest["reviews"]["material-reviewer"]
+    assert not any(
+        finding["id"].startswith("AUD-material-reviewer")
+        for finding in material_review["findings"]
+    )

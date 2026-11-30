@@ -7,9 +7,12 @@
 - 必须先读取并遵循 `rubrics-growth-exam`。
 - 第一步是难度设计；难度闸门通过前不得生成 input、Query 或答案。
 - 随后完成数据真实性设计，并通过对应闸门。
+- 在生成任何最终作答附件前，必须创建 `docs/specs/数据血缘.json`，登记至少三个原子业务对象、因果事件、最终文件清单、唯一键、跨文件引用和 `input/process` 过程文件。
+- 最终作答材料只放在 `input/` 根目录；原子规则、原始交易来源和中间校验表放在 `input/process/`。最终文件不得引用未提交给作答层的过程主键。
+- 数据血缘必须声明并执行项目校验命令，至少覆盖 `numeric_conservation`、`state_consistency` 和 `temporal_order`；金额、数量、状态和事件时间必须能从原子对象与事件独立复算。
 - 生成数据时先定义业务世界：对象、主数据、价格、费用、库存、日历、状态机和因果事件；再按时间模拟订单、履约、退款、库存和订阅事件，最后由事件投影 CSV。
 - 不得在每张最终表中分别随机生成互相矛盾的数据，也不得先用目标比例构造结果再倒推业务过程。
-- 生成任何 input 后，必须运行 `check_data_realism_design.py`、`audit_data_realism.py`、`audit_data_forgery_signals.py` 和项目专用 `validate_data_realism.py`，并处理固定比例、连续或语义 ID、集中异常、午夜时间戳、无促销峰谷、整齐价格、机械退款、保质期漂移和阈值精准卡位。
+- 生成任何 input 后，必须运行 `audit_data_lineage.py`、`check_data_realism_design.py`、`audit_data_realism.py`、`audit_data_forgery_signals.py` 和项目专用 `validate_data_realism.py`，并处理固定比例、连续或语义 ID、集中异常、午夜时间戳、无促销峰谷、整齐价格、机械退款、保质期漂移和阈值精准卡位。
 - 额外检查成交价是否过度集中到少数固定档、渠道报价是否形成连续唯一比值、支付时段是否被整段删除、渠道小时曲线是否雷同、导出是否出现固定秒数延迟、批次日期是否错位、重复导出版本层级和状态路径是否单一、退款窗口是否被统一截断、退款规则是否可复算、cohort 首单数是否出现下限尖峰。
 - 订单结构必须满足同一订单共享支付时间、整数分金额按购买件数整除；待批准商品库存必须封存，不可售渠道价格必须填 NA，订阅来源和观察期口径必须在规则中说明。
 - 提交 input 前运行 `audit_package_style.py`、`audit_project_style.py` 和 `audit_structured_style.py`；提交 output 前再运行同一组审计。三者分别覆盖平台可见文件、项目内全部相关 Markdown，以及 input 和 output 中全部 CSV 与 Rubrics 等 JSON 自然语言值。

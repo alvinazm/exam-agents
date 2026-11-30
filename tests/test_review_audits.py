@@ -22,6 +22,11 @@ def test_controller_runs_audits_from_configured_skill_home(
         "object_id,note\nA-01,材料记录完整\n",
         encoding="utf-8",
     )
+    (workspace / "docs" / "specs").mkdir(parents=True)
+    (workspace / "docs" / "specs" / "数据血缘.json").write_text(
+        "{}\n",
+        encoding="utf-8",
+    )
     for relative in (
         "scripts/validate_data_realism.py",
     ):
@@ -42,7 +47,15 @@ def test_controller_runs_audits_from_configured_skill_home(
     ):
         write_success_script(skill_scripts / name)
 
+    exam_home = tmp_path / "exam-home"
+    for name in (
+        "audit_data_lineage.py",
+        "audit_project_style.py",
+        "audit_structured_style.py",
+    ):
+        write_success_script(exam_home / "scripts" / name)
     monkeypatch.setenv("DSH_AGENTS_HOME", str(agents_home))
+    monkeypatch.setenv("EXAM_AGENTS_HOME", str(exam_home))
 
     assert run_controller_audits("quality-reviewer", workspace) == []
     assert run_controller_audits("material-reviewer", workspace) == []
@@ -57,6 +70,20 @@ def test_missing_project_realism_validator_blocks_material_review(tmp_path):
     assert findings
     assert findings[-1]["field"] == "validate_data_realism.py"
     assert findings[-1]["classification"] == "specification_gap"
+
+
+def test_missing_lineage_audit_blocks_material_review(tmp_path):
+    workspace = tmp_path / "question"
+    (workspace / "input").mkdir(parents=True)
+    write_success_script(workspace / "scripts" / "validate_data_realism.py")
+
+    findings = run_controller_audits("material-reviewer", workspace)
+
+    assert findings
+    assert any(
+        finding["field"] == "audit_data_lineage.py"
+        for finding in findings
+    )
 
 
 def test_controller_runs_project_markdown_style_audit(

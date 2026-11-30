@@ -14,6 +14,7 @@ def prepare(tmp_path):
     run_dir = tmp_path / "runs" / "q1"
     (workspace / "input").mkdir(parents=True)
     (workspace / "docs" / "reviews").mkdir(parents=True)
+    (workspace / "docs" / "specs").mkdir(parents=True)
     run_dir.mkdir(parents=True)
     (workspace / "input" / "a.csv").write_text("a,b\n1,2\n", encoding="utf-8")
     for name in (
@@ -26,6 +27,10 @@ def prepare(tmp_path):
             name,
             encoding="utf-8",
         )
+    (workspace / "docs" / "specs" / "数据血缘.json").write_text(
+        "{}\n",
+        encoding="utf-8",
+    )
     manifest = {
         "question_id": "q1",
         "project_root": str(workspace),
@@ -58,6 +63,7 @@ def test_freeze_and_verify(tmp_path):
         (run_dir / "gates" / "input-freeze.json").read_text(encoding="utf-8")
     )
     assert gate["status"] == "frozen"
+    assert "docs/specs/数据血缘.json" in gate["hashes"]
 
 
 def test_modified_input_is_detected_and_invalidated(tmp_path):

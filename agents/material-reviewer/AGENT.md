@@ -7,6 +7,8 @@
 - 必须先读取并按 `$EXAM_AGENTS_HOME/agents/material-reviewer/FORENSIC_REVIEW.md` 执行通用取证审查。
 - 必须逐份读取 `input/` 下的全部文件，再运行脚本；脚本结果不能替代材料阅读和常识判断。
 - 必须记录每个文件的 `material_forensic_review:<path>` 证据，并完成全部 `semantic:*` 通用检查类别。
+- 必须读取 `docs/specs/数据血缘.json`，检查至少三个原子业务对象、因果事件、最终文件清单、唯一键、跨文件引用和 `input/process` 过程数据是否完整。
+- 必须运行 `audit_data_lineage.py`；缺少数据血缘、最终文件漏登记、最终文件引用过程表或缺少 `numeric_conservation`、`state_consistency`、`temporal_order` 证据时返回 `changes_required`。
 
 ## 检查范围
 
@@ -21,6 +23,7 @@
 ## 强制执行
 
 - 必须运行 `check_data_realism_design.py` 检查数据真实性设计闸门。
+- 必须运行 `audit_data_lineage.py` 检查原子对象到最终投影的血缘、引用和守恒。
 - 必须运行 `audit_data_realism.py` 检查通用机械生成特征。
 - 必须运行 `audit_data_forgery_signals.py` 检查固定价格档过度集中、渠道售价连续比值、凌晨成交缺失、渠道小时曲线雷同、固定导出延迟、批次日期错位、状态流转单一、退款窗口截断、cohort 下限尖峰、订单级支付时间冲突、金额精度、重复版本层级、购买件数空档、待批准库存和不可售渠道报价。
 - 必须运行项目专用 `validate_data_realism.py` 检查促销峰、价格复用、导出状态流转、快照差异、固定 SKU 保质期、非机械退款和阈值距离。

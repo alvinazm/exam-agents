@@ -12,6 +12,7 @@ FIXED_INPUT_PATHS = [
     "docs/reviews/2-题目要求.md",
     "docs/reviews/难度设计检查.md",
     "docs/reviews/数据真实性设计检查.md",
+    "docs/specs/数据血缘.json",
 ]
 
 

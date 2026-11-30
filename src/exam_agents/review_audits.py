@@ -45,6 +45,14 @@ REQUIRED_AUDITS = {
     ),
     "material-reviewer": (
         RequiredAudit(
+            check_id="data_lineage",
+            command=(
+                'python3 "$EXAM_AGENTS_HOME/scripts/audit_data_lineage.py" '
+                "--project-root ."
+            ),
+            executable="audit_data_lineage.py",
+        ),
+        RequiredAudit(
             check_id="data_realism_design",
             command=(
                 'python3 "$DSH_AGENTS_HOME/skills/rubrics-growth-exam/scripts/'
@@ -187,6 +195,7 @@ def audit_evidence_findings(
             if not any(
                 item == f"material_forensic_review:{path}"
                 or item.startswith(f"material_forensic_review:{path}:")
+                or item.startswith(f"material_forensic_review:{path}：")
                 for item in checked
             )
         ]

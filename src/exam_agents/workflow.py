@@ -359,7 +359,11 @@ def _run_workflow_impl(
         runner,
         "author",
         "design",
-        "Create the difficulty and realism designs.",
+        (
+            "Create the difficulty and realism designs. Also create "
+            "docs/specs/数据血缘.json with atomic_objects, events, "
+            "final_files, references, process_dir, and validation commands."
+        ),
         author,
     )
     if _has_blocking_findings(design):
@@ -375,7 +379,11 @@ def _run_workflow_impl(
         runner,
         "author",
         "input",
-        "Create input, Query, and task brief.",
+        (
+            "Create atomic dependencies in input/process first, then project "
+            "final input files into the input/ root. Create Query and task "
+            "brief, and run audit_data_lineage.py before returning."
+        ),
         author,
     )
     if _has_blocking_findings(input_result):
